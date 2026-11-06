@@ -9,11 +9,18 @@ Change a utility case's painted roughness from 0.18 to 0.68, inspect the exporte
 PNG16 maps, and reopen the saved project copy. The example includes the original
 mesh, maps and steps to recreate an editable Painter project locally.
 
-[![Blender material views of actual Painter exports at roughness 0.18 and 0.68](examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)](examples/painter/uniform-fill-revision/utility-case-roughness-walkthrough.mp4)
+<table>
+  <tr>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-018-x.png" alt="Green utility case with painted roughness 0.18, rendered in Blender using Painter exports" width="100%"></td>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-068-x.png" alt="The same utility case with painted roughness 0.68 under the same Blender lighting" width="100%"></td>
+  </tr>
+  <tr><td align="center">Painted roughness 0.18</td><td align="center">Painted roughness 0.68</td></tr>
+</table>
 
-[Watch the 36-second edited walkthrough](examples/painter/uniform-fill-revision/utility-case-roughness-walkthrough.mp4)
-or [reproduce the uniform-fill example](examples/painter/uniform-fill-revision/README.md).
-The material views are Blender renders of actual Painter exports.
+Blender views of actual Painter exports. Camera, lighting and framing are unchanged;
+only the painted roughness map changes. These are material renders, not Painter UI.
+
+[Recreate the uniform-fill revision and inspect the scalar results](examples/painter/uniform-fill-revision/README.md).
 
 ## Application support
 
@@ -30,9 +37,15 @@ checked natively and what has been tested only against a simulator.
 
 ## Install
 
-Requires Python 3.15+, [uv](https://docs.astral.sh/uv/), and a separately installed and
+Requires [uv](https://docs.astral.sh/uv/) and a separately installed and
 licensed Adobe application. The MCP does not supply an Adobe license or authenticate
 accounts.
+
+The [published 0.12.0 package](https://pypi.org/project/cavi-substance-mcp/0.12.0/)
+requires Python 3.11+. The current source checkout requires Python 3.15+;
+use [CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md)
+for that development environment. These source docs can describe behavior newer
+than the installed release.
 
 Install the three servers as commands on your `PATH`: `cavi-substance-mcp` (Painter),
 `cavi-substance-designer-mcp` and `cavi-substance-sampler-mcp`. The same install provides

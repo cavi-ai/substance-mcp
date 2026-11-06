@@ -1,8 +1,14 @@
 # Installation
 
-Requires Python 3.15+, [uv](https://docs.astral.sh/uv/), and a separately installed and
+Requires [uv](https://docs.astral.sh/uv/) and a separately installed and
 licensed Adobe application. The MCP does not supply an Adobe license or authenticate
 accounts.
+
+The [published 0.12.0 package](https://pypi.org/project/cavi-substance-mcp/0.12.0/)
+requires Python 3.11+. The current source checkout requires Python 3.15+;
+use [CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md)
+for that development environment. These source docs can describe behavior newer
+than the installed release.
 
 ## Install the servers
 

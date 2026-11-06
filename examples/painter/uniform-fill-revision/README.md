@@ -8,9 +8,18 @@ This example was run with Cavi Substance MCP 0.12.0 and Painter 12.2.0 on macOS.
 Its material views use the actual exported maps in Blender 5.2.3 LTS with
 Blender MCP 0.44.0. They are Blender renders, not a Painter viewport recording.
 
-[![Same prop and lighting, painted roughness 0.18 versus 0.68](utility-case-roughness-poster.png)](utility-case-roughness-walkthrough.mp4)
+<table>
+  <tr>
+    <td width="50%"><img src="utility-case-roughness-018-x.png" alt="Green utility case with painted roughness 0.18, rendered in Blender using Painter exports" width="100%"></td>
+    <td width="50%"><img src="utility-case-roughness-068-x.png" alt="The same utility case with painted roughness 0.68 under the same Blender lighting" width="100%"></td>
+  </tr>
+  <tr><td align="center">Painted roughness 0.18</td><td align="center">Painted roughness 0.68</td></tr>
+</table>
 
-[Watch the 36-second edited walkthrough](utility-case-roughness-walkthrough.mp4).
+Blender views of actual Painter exports. Camera, lighting and framing are unchanged;
+only the painted roughness map changes. These are material renders, not Painter UI.
+
+The [annotated comparison](utility-case-roughness-poster.png) is a secondary reference for the material layout and measured values.
 
 ## Files and result
 
