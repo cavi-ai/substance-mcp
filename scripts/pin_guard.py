@@ -15,6 +15,8 @@ import tomllib
 GUARD = "scripts/pin_guard.py"
 JOBS = {".github/workflows/ci.yml": ("pin-guard", "pin-consumers")}
 GIT_PACKAGE = re.compile(r"^(git\+|git@|git:|github:|ssh://|https?://)|\.git(#|$)")
+# The runner label and time limit follow the CI host; every other line of a guarded job is fixed.
+HOST_LINE = re.compile(r"^    (runs-on|timeout-minutes):")
 
 
 def git(*args):
@@ -27,14 +29,14 @@ def show(rev, path):
 
 
 def job(text, name):
-    """The lines of one top-level workflow job, or None when it is absent."""
+    """The lines of one top-level workflow job without its host lines, or None when it is absent."""
     lines = (text or "").splitlines()
     if f"  {name}:" not in lines:
         return None
     start = lines.index(f"  {name}:")
     end = next((i for i in range(start + 1, len(lines)) if re.match(r"^ {0,2}\S", lines[i])),
                len(lines))
-    return lines[start:end]
+    return [line for line in lines[start:end] if not HOST_LINE.match(line)]
 
 
 def git_pins(rev):
