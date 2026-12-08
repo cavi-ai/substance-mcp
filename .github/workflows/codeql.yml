@@ -16,9 +16,9 @@ concurrency:
 jobs:
   analyze:
     name: analyze (${{ matrix.language }})
-    # Code scanning uploads need GitHub Advanced Security on private repositories; the
-    # analysis runs once the repository is public.
-    if: ${{ !github.event.repository.private }}
+    # Results upload to GitHub code scanning, which needs GitHub Advanced Security on
+    # private repositories, so the analysis runs only for a public repository on GitHub.
+    if: ${{ github.server_url == 'https://github.com' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
