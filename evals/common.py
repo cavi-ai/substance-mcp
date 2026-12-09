@@ -225,7 +225,7 @@ def finish(*, mode: str, evaluator: Path, output: Path, results: list, env: dict
         "sha256": hashlib.sha256(evaluator.read_bytes()).hexdigest(),
         "source": "MCPEVAL_EXECUTABLE" if "MCPEVAL_EXECUTABLE" in os.environ else "npm",
         "source_revision": os.environ.get("MCPEVAL_SOURCE_REVISION"),
-        "npm_dependency": "github:cavi-ai/mcp-eval#main",
+        "npm_dependency": "git+https://github.com/cavi-ai/mcp-eval.git#main",
     }, indent=2) + "\n")
     manifest = "protocol" if mode == "protocol" else "core"
     manifest_path = manifest_path or ROOT / f"evals/{manifest_prefix}{manifest}.manifest.json"
