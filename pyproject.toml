@@ -45,10 +45,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cavi-ai/substance-mcp#readme"
-Repository = "https://github.com/cavi-ai/substance-mcp"
-Issues = "https://github.com/cavi-ai/substance-mcp/issues"
-Changelog = "https://github.com/cavi-ai/substance-mcp/blob/main/CHANGELOG.md"
+Homepage = "https://cavi-ai.xyz/products/substance-mcp/"
+Documentation = "https://cavi-ai.xyz/docs/substance-mcp/"
+Issues = "https://cavi-ai.xyz/about/"
 
 [project.scripts]
 cavi-substance-mcp = "cavi_substance_mcp.painter.server:main"
