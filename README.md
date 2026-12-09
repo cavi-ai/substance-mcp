@@ -2,7 +2,7 @@
 
 ## Give imagination a surface.
 
-![A dragon in a velvet jacket inspects its cuff while holding a tiny teacup](media/substance-mcp-hero.png)
+![A dragon in a velvet jacket inspects its cuff while holding a tiny teacup](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/media/substance-mcp-hero.png)
 
 [![PyPI weekly downloads](https://img.shields.io/pypi/dw/cavi-substance-mcp?label=PyPI%20downloads%2Fweek)](https://pypi.org/project/cavi-substance-mcp/)
 
@@ -77,7 +77,7 @@ Ask your assistant to confirm that Painter is connected and wait until the proje
 
 ## See a material revision
 
-[![Blender views of Painter exports before and after a roughness revision](examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)](examples/painter/uniform-fill-revision/README.md)
+[![Blender views of Painter exports before and after a roughness revision](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)](examples/painter/uniform-fill-revision/README.md)
 
 [Explore the editable Painter example](examples/painter/uniform-fill-revision/README.md), including the mesh, maps and steps to recreate it locally. The views are Blender renders of Painter exports.
 
