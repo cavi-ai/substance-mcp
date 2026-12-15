@@ -5,7 +5,7 @@ This documentation is for `cavi-substance-mcp` {{PRODUCT_VERSION}}, released as
 
 The project uses Semantic Versioning. Before 1.0, the tool surface, action parameters and
 result fields can still change. Every change is recorded in the repository
-[CHANGELOG.md](https://github.com/cavi-ai/substance-mcp/blob/main/CHANGELOG.md).
+[CHANGELOG.md](https://git.cavi-ai.xyz/cavi-ai/substance-mcp/src/branch/main/CHANGELOG.md).
 
 ## Checked applications
 
