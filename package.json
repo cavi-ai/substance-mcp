@@ -12,6 +12,6 @@
     "eval:designer-native": "uv run --locked python evals/designer_run.py native"
   },
   "devDependencies": {
-    "@cavi-ai/mcp-eval": "git+https://github.com/cavi-ai/mcp-eval.git#main"
+    "@cavi-ai/mcp-eval": "github:cavi-ai/mcp-eval#main"
   }
 }
