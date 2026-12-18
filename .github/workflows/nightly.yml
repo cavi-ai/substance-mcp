@@ -6,6 +6,8 @@ name: Nightly
 # nothing here commits anything.
 
 on:
+  schedule:
+    - cron: "41 3 * * 2,5"
   workflow_dispatch:
 
 permissions: {}
@@ -17,7 +19,7 @@ concurrency:
 jobs:
   upgraded-dependencies:
     name: tests against upgraded dependencies
-    runs-on: linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
@@ -31,7 +33,6 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.15"
-          enable-cache: true
       # Upgrade a scratch worktree, never the checkout, so the committed uv.lock is untouched.
       # A worktree keeps the git tags the package version is built from.
       - name: Resolve the newest permitted versions in a scratch copy
@@ -51,7 +52,7 @@ jobs:
 
   audit:
     name: known vulnerabilities in uv.lock
-    runs-on: linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -63,7 +64,6 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.15"
-          enable-cache: true
       # The hashed export is the exact set `uv sync --locked` installs, so pip-audit checks
       # those versions and does not resolve anything itself (--disable-pip).
       - name: Audit the locked requirements

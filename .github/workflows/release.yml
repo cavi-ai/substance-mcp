@@ -20,7 +20,7 @@ concurrency:
 jobs:
   verify:
     name: verify tag, version, lockfile and changelog
-    runs-on: linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
@@ -47,7 +47,7 @@ jobs:
   build:
     name: build and smoke test
     needs: verify
-    runs-on: linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
@@ -92,7 +92,7 @@ jobs:
             (cd dist && sha256sum -- *.whl *.tar.gz)
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/*
@@ -103,35 +103,34 @@ jobs:
     needs: [verify, build]
     # Only a tag publishes; a manual run publishes only when dry_run is switched off.
     if: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
-    runs-on: linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Named in the PyPI trusted publisher, so it is part of the OIDC claim PyPI matches
+    # against. The publisher is cavi-ai / substance-mcp, workflow `release.yml`,
+    # environment `pypi`. Renaming this file or dropping the environment stops publishing
+    # until the publisher on pypi.org is edited to match.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cavi-substance-mcp/
     permissions:
       contents: read
+      # The whole of the publish credential: PyPI exchanges this OIDC token for a
+      # short-lived upload token. No PyPI token is stored in this repository.
+      id-token: write # OIDC trusted publishing
     steps:
-      - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          enable-cache: false
-      - name: Upload to PyPI
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${UV_PUBLISH_TOKEN:-}" ]]; then
-            echo "::error::PYPI_TOKEN is required"
-            exit 1
-          fi
-          uv publish --trusted-publishing never dist/*
+          packages-dir: dist/
 
   github-release:
     name: create the GitHub Release
     needs: [verify, build, publish-pypi]
-    # Release creation and the cavi-home dispatch still use the GitHub CLI.
-    if: ${{ github.ref_type == 'tag' && !inputs.dry_run && vars.RELEASE_AUTOMATION == 'true' }}
-    runs-on: linux-x64
+    if: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write # create the GitHub Release and attach the distributions
@@ -139,7 +138,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
@@ -161,8 +160,8 @@ jobs:
   docs:
     name: publish the release documentation
     needs: [github-release]
-    if: ${{ github.ref_type == 'tag' && !inputs.dry_run && vars.RELEASE_AUTOMATION == 'true' }}
-    runs-on: linux-x64
+    if: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # attach the documentation archive to the GitHub Release
