@@ -105,7 +105,7 @@ files before another write. Do not replay an uncertain mutation automatically.
 ## View the exported material
 
 Import the original OBJ into an owned Blender scene using
-[Cavi Blender MCP](https://git.cavi-ai.xyz/cavi-ai/blender-mcp). Bind each material's
+[Cavi Blender MCP](https://github.com/cavi-ai/blender-mcp). Bind each material's
 actual exported maps: base color as sRGB, roughness and metalness as Non-Color.
 Keep camera, lights and framing unchanged when comparing A and B. Inspect the
 material bindings before rendering.

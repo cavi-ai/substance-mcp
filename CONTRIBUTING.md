@@ -5,7 +5,7 @@
 Install Python 3.15 or newer, [uv](https://docs.astral.sh/uv/), and Node.js 22, then:
 
 ```bash
-git clone https://git.cavi-ai.xyz/cavi-ai/substance-mcp.git
+git clone https://github.com/cavi-ai/substance-mcp.git
 cd substance-mcp
 uv sync --locked --dev
 npm install
@@ -56,7 +56,7 @@ sdist, installs the wheel into a clean virtual environment and checks every cons
   checked for a running process), `receipts.py` for receipts, `receipts_cli.py` for the
   `cavi-substance-receipts` command that verifies them and `packing.py` for channel
   packing. The server type, failure contract, schema compaction and subprocess runner
-  come from [`cavi-mcp-core`](https://git.cavi-ai.xyz/cavi-ai/mcp-core).
+  come from [`cavi-mcp-core`](https://github.com/cavi-ai/mcp-core).
 - Code that runs inside an application (`painter/operations.py`, and `receipts.py`,
   `core/workspace.py`, `sampler/operations.py`, `sampler/names.py` and
   `sampler/targets.py` inside Sampler) is standard library only and never imports a
