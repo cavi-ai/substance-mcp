@@ -231,7 +231,7 @@ def finish(*, mode: str, evaluator: Path, output: Path, results: list, env: dict
     manifest_path = manifest_path or ROOT / f"evals/{manifest_prefix}{manifest}.manifest.json"
     command = [str(evaluator), "probe", "--server", f"{app}-{mode}", "--manifest",
                str(manifest_path), "--format", "json"]
-    if mode == "protocol":
+    if mode in {"protocol", "native"}:
         command.append("--gate-only")
     else:
         command.extend(["--min-readiness", str(READINESS_FLOORS[manifest_prefix]),

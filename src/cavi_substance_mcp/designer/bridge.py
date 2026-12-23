@@ -2,14 +2,17 @@
 
 import json
 import os
+import stat
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 STATE_NAME = "designer-bridge.json"
 TIMEOUT = 5.0
+PROTOCOL = 2
 
 
 def state_path() -> Path:
@@ -41,6 +44,30 @@ def load_state():
     return {"port": port, "token": token}
 
 
+def request_directory():
+    folder = state_path().with_suffix(".requests")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or (
+        hasattr(os, "getuid") and (info.st_uid != os.getuid() or info.st_mode & 0o077)
+    ):
+        raise RuntimeError("Designer bridge requests require an owner-only directory")
+    return folder
+
+
+def take_request(request_id):
+    """Consume a request the host staged in the private directory."""
+    if not isinstance(request_id, str) or len(request_id) != 32:
+        raise ValueError("Invalid Designer bridge request ID")
+    name = f"{request_id}.json"
+    for candidate in request_directory().iterdir():
+        if candidate.name == name and stat.S_ISREG(candidate.lstat().st_mode):
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+            candidate.unlink()
+            return payload
+    raise ValueError("Designer bridge request is missing or already consumed")
+
+
 def available() -> bool:
     state = load_state()
     if state is None:
@@ -49,7 +76,7 @@ def available() -> bool:
         reply = _request(state, "GET", "/health", None, TIMEOUT)
     except (OSError, TimeoutError, ValueError, urllib.error.URLError):
         return False
-    return reply.get("ok") is True
+    return reply.get("ok") is True and reply.get("protocol") == PROTOCOL
 
 
 def call(request: dict, timeout_seconds: float) -> dict:
@@ -58,8 +85,15 @@ def call(request: dict, timeout_seconds: float) -> dict:
         raise RuntimeError("Designer live plugin is not reachable")
     # The client and plugin share the system monotonic clock on this host.
     deadline = time.monotonic() + timeout_seconds
-    reply = _request(state, "POST", "/run", {"deadline": deadline, "request": request},
-                     timeout_seconds)
+    request_id = uuid.uuid4().hex
+    path = request_directory() / f"{request_id}.json"
+    stream = path.open("x", encoding="utf-8")
+    try:
+        with stream:
+            json.dump({"deadline": deadline, "request": request}, stream)
+        reply = _request(state, "POST", "/run", {"id": request_id}, timeout_seconds)
+    finally:
+        path.unlink(missing_ok=True)
     if not reply.get("ok"):
         error = str(reply.get("error") or "Designer live plugin failed")
         kind, _, message = error.partition(": ")

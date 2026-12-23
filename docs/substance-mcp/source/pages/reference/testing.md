@@ -20,6 +20,23 @@ CAVI_SAMPLER_NATIVE=1 uv run --locked python -m unittest discover -s tests -p te
 
 Without `CAVI_SAMPLER_NATIVE=1` the Sampler tests that launch Sampler are skipped.
 
+Before release, run these on a licensed host with a disposable workspace:
+
+```sh
+CAVI_SAMPLER_NATIVE=1 PYTHONPATH=tests uv run --locked python -m unittest \
+  test_sampler_native.NativeSamplerTests.test_photo_to_material_exports_and_captures
+CAVI_DESIGNER_NATIVE=1 CAVI_DESIGNER_LIVE_NATIVE=1 PYTHONPATH=tests \
+  uv run --locked python -m unittest \
+  test_designer_graph_native.DesignerGraphNativeTests.test_live_plugin_authoring_survives_save_cook_and_render
+CAVI_PAINTER_NATIVE_CONTROLS=1 PYTHONPATH=tests uv run --locked python -m unittest \
+  test_painter_controls_native.PainterControlsNativeTests.test_uv_stroke_points_land_at_their_texture_pixels
+```
+
+Start Designer with the current live plugin for the Designer test. Start Painter
+with remote scripting enabled and no project open for the Painter test. Leave
+Sampler closed so the test can run its own silent instance. Use Sampler 6.1.1 or newer
+for the SBSAR export check. A skipped test leaves that flow unverified.
+
 ## MCP evaluation
 
 ```sh
@@ -61,10 +78,10 @@ On a host with the licensed Designer command-line tools installed:
 npm run eval:designer-native
 ```
 
-This route runs only headless cooking, rendering, packing and mesh-map baking acceptance
-tests, then read-only MCP probes. It does not start the Designer GUI. Skipped acceptance
-tests fail the lane. Reports include installed CLI versions, per-test outcomes and raw
-native test logs. The command is separate from portable protocol/simulated CI lanes.
+This route runs headless cooking, rendering, packing and mesh-map baking acceptance tests,
+then the declared read-only MCP probes. Skipped acceptance tests fail the lane. Reports
+include installed CLI versions, per-test outcomes and raw native test logs. The portable
+core CI lane applies the readiness score across the tool catalog.
 
 GUI SDK batches, Painter controls and Sampler startup tests require separate native
 capabilities; this command does not establish their behavior. Set

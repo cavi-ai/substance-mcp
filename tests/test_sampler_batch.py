@@ -113,7 +113,7 @@ class JobModelTests(unittest.TestCase):
 
 class TargetTests(unittest.TestCase):
     def test_engine_defaults(self):
-        self.assertEqual(targets.preset_for("unreal"), "Unreal Engine 4")
+        self.assertEqual(targets.preset_for("unreal"), "Unreal Engine 5")
         self.assertEqual(targets.preset_for("unity"), "Unity HD Render Pipeline Standard")
         self.assertEqual(targets.preset_for("blender"), "Blender Cycles/Eevee")
         self.assertIsNone(targets.preset_for("generic"))
@@ -383,7 +383,7 @@ class BatchTests(unittest.TestCase):
                          ["photos/albedo.png"])
         export = next(step for step in manifest["steps"] if step["action"] == "export")
         self.assertEqual(export["result"]["target"], "unreal")
-        self.assertEqual(export["result"]["preset"], "Unreal Engine 4")
+        self.assertEqual(export["result"]["preset"], "Unreal Engine 5")
         self.assertTrue((self.workspace / "jobs/rock/manifest.json").is_file())
 
     def test_job_export_waits_for_the_targets_own_maps(self):
@@ -399,7 +399,7 @@ class BatchTests(unittest.TestCase):
             return run_job_file(self.write_job(f"{name}.json", data), self.workspace)
 
         with patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "missing"}):
-            for name, preset in (("own-filled", None), ("own-preset", "Unreal Engine 4")):
+            for name, preset in (("own-filled", None), ("own-preset", "Unreal Engine 5")):
                 with (
                     self.subTest(preset=preset),
                     self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"),

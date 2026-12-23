@@ -174,11 +174,11 @@ class SamplerTests(unittest.TestCase):
         with patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "missing"}):
             with self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"):
                 self.call("export", directory="own-preset", wait_seconds=1,
-                          preset="Unreal Engine 4", **base)
+                          preset="Unreal Engine 5", **base)
             self.assertFalse((self.workspace / "own-preset").exists())
             with self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"):
                 self.call("export", directory="padded-preset", wait_seconds=1,
-                          preset="  Unreal Engine 4  ", **base)
+                          preset="  Unreal Engine 5  ", **base)
             self.assertFalse((self.workspace / "padded-preset").exists())
             exported = self.call(
                 "export", directory="other-preset", wait_seconds=1,
@@ -188,6 +188,16 @@ class SamplerTests(unittest.TestCase):
             sorted(Path(item).name for item in exported["files"]),
             ["Rock_basecolor.png", "Rock_normal.png", "Rock_roughness.png"],
         )
+
+    def test_reported_export_failure_does_not_wait_for_files(self):
+        self.create_project()
+        with (
+            patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "controller-failed"}),
+            self.assertRaisesRegex(RuntimeError, "Sampler export failed"),
+        ):
+            self.call("export", project="projects/Rock.ssa", asset="Rock", directory="failed",
+                      format="sbsar", wait_seconds=1, dry_run=False)
+        self.assertFalse((self.workspace / "failed").exists())
 
     def test_export_waits_for_files_to_stop_growing(self):
         self.create_project()

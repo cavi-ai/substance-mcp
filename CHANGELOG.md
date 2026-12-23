@@ -28,6 +28,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 - Painter viewport capture rejects a Texture Set that is not active.
 - Designer live graph authoring keeps incomplete packages out of the output directory after a timeout.
 - Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
+- Sampler uses the renamed Unreal Engine 5 export preset and reports native export failures promptly.
 - Windows is not a claimed platform.
 
 ### Changed

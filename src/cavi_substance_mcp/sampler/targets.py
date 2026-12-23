@@ -17,7 +17,7 @@ class Target:
 
 TARGETS = {
     "unreal": Target(
-        "unreal", "Unreal Engine 4",
+        "unreal", "Unreal Engine 5",
         ("basecolor", "normal", "occlusionroughnessmetallic"),
         "Unreal basecolor, normal and packed ORM maps.",
     ),

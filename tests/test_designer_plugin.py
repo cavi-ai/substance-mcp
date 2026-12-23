@@ -46,27 +46,37 @@ class LiveBridgeTests(unittest.IsolatedAsyncioTestCase):
             folder.mkdir()
             output = folder / "material.sbs"
 
-            def author(request, timeout):
-                def save(native_request):
-                    self.assertFalse(output.exists())
-                    path = Path(native_request["output"])
-                    self.assertEqual(path.parent.parent, folder.parent)
-                    path.write_text("package", encoding="utf-8")
-                    return {"graphs": []}
+            def save(native_request):
+                self.assertFalse(output.exists())
+                path = Path(native_request["output"])
+                self.assertEqual(path.parent.parent, folder.parent)
+                path.write_text("package", encoding="utf-8")
+                return {"graphs": []}
 
-                with patch.object(plugin, "run", side_effect=save):
-                    return plugin._run_live(request, time.monotonic() + timeout)
-
+            state = folder.parent / "bridge" / "state.json"
+            main_thread = SimpleNamespace(call=plugin._run_live)
             with (
                 patch.object(graph.apps, "running", return_value=True),
-                patch.object(bridge, "available", return_value=True),
-                patch.object(bridge, "call", side_effect=author),
+                patch.dict("os.environ", {"CAVI_DESIGNER_BRIDGE_STATE": str(state)}),
+                patch.object(plugin, "_Invoker", object()),
+                patch.object(plugin, "_MainThread", return_value=main_thread),
+                patch.object(plugin, "run", side_effect=save),
             ):
-                await graph._dispatch(Path("/Designer"), folder, {
-                    "action": "create", "output": str(output),
-                }, 5)
+                plugin.start()
+                try:
+                    await graph._dispatch(Path("/Designer"), folder, {
+                        "action": "create", "output": str(output),
+                    }, 5)
+                    self.assertEqual(list(bridge.request_directory().iterdir()), [])
+                    reply = bridge._request(bridge.load_state(), "POST", "/run", {
+                        "request": {"action": "create"}, "deadline": time.monotonic() + 5,
+                    }, 5)
+                    self.assertFalse(reply["ok"])
+                    self.assertIn("accepts a request ID", reply["error"])
+                finally:
+                    plugin.stop()
             self.assertEqual(output.read_text(encoding="utf-8"), "package")
-            self.assertEqual(list(folder.parent.iterdir()), [folder])
+            self.assertEqual(set(folder.parent.iterdir()), {folder, state.parent})
 
     def test_running_authoring_does_not_publish_after_the_result_directory_is_reused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -125,12 +135,25 @@ class LiveBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(box["error"], TimeoutError)
 
     def test_bridge_sends_the_callers_deadline(self):
-        request = {"action": "edit"}
-        with patch.object(bridge, "load_state", return_value={"port": 9, "token": "abc"}), \
-                patch.object(bridge.time, "monotonic", return_value=50), \
-                patch.object(bridge, "_request", return_value={"ok": True, "result": {}}) as send:
-            bridge.call(request, 1)
-        self.assertEqual(send.call_args.args[3:], ({"request": request, "deadline": 51}, 1))
+        original = {"action": "edit"}
+
+        def accept(_state, _method, _path, message, timeout):
+            self.assertEqual(set(message), {"id"})
+            request_id = message["id"]
+            self.assertEqual(bridge.take_request(request_id), {"request": original, "deadline": 51})
+            with self.assertRaisesRegex(ValueError, "already consumed"):
+                bridge.take_request(request_id)
+            self.assertEqual(timeout, 1)
+            return {"ok": True, "result": {}}
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict("os.environ", {"CAVI_DESIGNER_BRIDGE_STATE": f"{folder}/state.json"}),
+            patch.object(bridge, "load_state", return_value={"port": 9, "token": "abc"}),
+            patch.object(bridge.time, "monotonic", return_value=50),
+            patch.object(bridge, "_request", side_effect=accept),
+        ):
+            bridge.call(original, 1)
 
     def test_bridge_state_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:

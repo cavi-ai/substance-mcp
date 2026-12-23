@@ -11,6 +11,7 @@ import png
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from native_workspace import native_workspace
+from PIL import Image
 
 MESH = ('o Surface\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\n'
         'vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nusemtl Surface\n'
@@ -71,6 +72,19 @@ class PainterControlsNativeTests(unittest.TestCase):
                                      context['context_token'], 'uv': True,
                                      'points': [[.25, .75, 1], [.45, .75, 1]],
                                      'lease_id': token})
+                capture = await call('capture', {
+                    'kind': 'viewport', 'texture_set': 'Surface', 'directory': 'capture',
+                    'lease_id': token})
+                with (
+                    Image.open(root / capture['preview']) as preview,
+                    Image.open(root / capture['window_preview']) as window,
+                ):
+                    self.assertEqual(preview.format, 'PNG')
+                    self.assertEqual(window.format, 'PNG')
+                    self.assertLessEqual(preview.width, window.width)
+                    self.assertLessEqual(preview.height, window.height)
+                    extrema = preview.convert('RGB').getextrema()
+                    self.assertTrue(any(low < high for low, high in extrema))
                 await call('export_textures', {
                     'directory': 'uv-export', 'resolution': 512, 'texture_sets': ['Surface'],
                     'maps': [{'name': 'Color', 'channels': {'RGB': 'baseColor'}}],

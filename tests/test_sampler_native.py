@@ -1,15 +1,18 @@
 import asyncio
 import json
 import os
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from native_workspace import native_workspace
 from PIL import Image
 from sampler_jobs import run_job_file
 
-from cavi_substance_mcp.sampler import batch, job, launch, runner
+from cavi_substance_mcp.sampler import batch, cli, job, launch, runner
 
 
 class NativeSamplerTests(unittest.TestCase):
@@ -87,6 +90,47 @@ class NativeSamplerTests(unittest.TestCase):
         status = launch.status()
         self.assertTrue(status["available"])
         self.assertTrue(Path(status["executable"]).is_file())
+
+    def test_photo_to_material_exports_and_captures(self):
+        if not os.environ.get("CAVI_SAMPLER_NATIVE"):
+            self.skipTest("set CAVI_SAMPLER_NATIVE=1 to launch Sampler")
+        if runner.running():
+            self.skipTest("Sampler is already running; quit it before the native test")
+        with native_workspace() as folder:
+            workspace = self._workspace(folder)
+            work_image = Image.linear_gradient("L").convert("RGB")
+            work_image.save(workspace / "maps/basecolor.png")
+            job_name = "jobs/photo.json"
+            self.assertEqual(cli.main([
+                "photo-to-material", "maps/basecolor.png", job_name, "--workspace", folder,
+            ]), 0)
+            job_path = workspace / job_name
+            data = json.loads(job_path.read_text(encoding="utf-8"))
+            data["steps"][-1]["wait_seconds"] = 15
+            job_path.write_text(json.dumps(data), encoding="utf-8")
+            manifest = run_job_file(job_name, workspace, timeout_seconds=180, keep_on_failure=True)
+            self.assertEqual(manifest["status"], "success")
+            paths = [workspace / item["path"] for item in manifest["outputs"]]
+            for suffix in (".sbsar", ".png"):
+                self.assertTrue(any(
+                    path.suffix == suffix and path.stat().st_size for path in paths))
+            asyncio.run(self._capture_built_material(workspace, manifest["project"]))
+
+    async def _capture_built_material(self, workspace, project):
+        params = StdioServerParameters(
+            command=sys.executable, args=["-m", "cavi_substance_mcp.sampler.server"],
+            env=dict(os.environ, CAVI_SUBSTANCE_WORKSPACE=str(workspace)))
+        async with stdio_client(params) as (reader, writer), ClientSession(
+                reader, writer, read_timeout_seconds=120) as session:
+            await session.initialize()
+            reply = await session.call_tool("sampler_capture", {
+                "project": project, "asset": "PhotoPBR", "directory": "capture",
+                "image_size": [256, 256], "timeout_seconds": 90,
+            })
+            self.assertFalse(reply.is_error, str(reply.content))
+        with Image.open(workspace / reply.structured_content["preview"]) as preview:
+            self.assertEqual((preview.format, preview.size), ("PNG", (256, 256)))
+            self.assertTrue(any(low < high for low, high in preview.convert("RGB").getextrema()))
 
     def test_create_and_inspect(self):
         if not os.environ.get("CAVI_SAMPLER_NATIVE"):
