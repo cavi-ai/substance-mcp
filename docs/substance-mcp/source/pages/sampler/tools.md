@@ -28,6 +28,7 @@ receives the arguments but does not run startup scripts.
 | `sampler_asset` | `create` with `model`/`preset` or `empty`, `delete`, `import_resource` (optional declared `resources`, `source_manifest`, `expected_sha256`), `set_metadata`, `activate_channels`, `deactivate_channels`, `import_images`, `import_textures`, `insert_filter`, `insert_material`; saves the project |
 | `sampler_layer` | `set_parameters`, `expose` (`exposures`: parameter, label, group), `apply_preset`, `set_channels` (IDs or unambiguous labels), `set_blend_parameters`, `remove`; removal needs `confirm=true` |
 | `sampler_export` | `project`, new `directory`, optional engine `target`, `format`, `preset`, `channels`, `resolution`, `wait_seconds`; `dry_run` defaults to true |
+| `sampler_capture` | `project`, new `directory`, optional `asset`, `image_size`; writes a 3D view PNG with Sampler `render_scene` |
 | `sampler_build` | workspace `.json` job file; `dry_run` validates without launching; `check_sampler` adds the installed-Sampler probe; `check_project` adds source-project checks; `check_build` executes non-export steps in a temporary project |
 | `sampler_pack` | new `directory`, `sources` usage→workspace image, `pack` channel spec; host-side packing |
 

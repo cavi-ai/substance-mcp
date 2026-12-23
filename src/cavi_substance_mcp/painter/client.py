@@ -45,11 +45,13 @@ OPERATIONS = frozenset(
         "export_mesh",
         "update_resources",
         "display",
+        "parameters",
+        "capture",
     }
 )
 READ_ONLY_OPERATIONS = frozenset(
     {"status", "session_control", "texture_sets", "layer_stack", "export_presets", "shelf",
-     "bake_settings", "bake_status"}
+     "bake_settings", "bake_status", "parameters"}
 )
 DEFAULT_TIMEOUT = 60.0
 SLOW_TIMEOUT = 600.0
@@ -65,6 +67,13 @@ _RECEIPTS = Path(__file__).parents[1].joinpath("receipts.py").read_text(encoding
 _WORKSPACE = Path(__file__).parents[1].joinpath("core", "workspace.py").read_text(
     encoding="utf-8")
 _BRUSH = Path(__file__).with_name("native_brush.py").read_text(encoding="utf-8")
+_OPERATION_PARTS = (
+    "operations_project.py",
+    "operations_export.py",
+    "operations_layers.py",
+    "operations_bake.py",
+    "operations.py",
+)
 SOURCE = (
     embedded.bootstrap()
     + "receipts = __import__('types').ModuleType('cavi_receipts')\n"
@@ -73,7 +82,8 @@ SOURCE = (
     f"exec(compile({_WORKSPACE!r}, 'cavi_workspace', 'exec'), workspace_paths.__dict__)\n"
     "native_brush = __import__('types').ModuleType('cavi_native_brush')\n"
     f"exec(compile({_BRUSH!r}, 'cavi_native_brush', 'exec'), native_brush.__dict__)\n"
-    + Path(__file__).with_name("operations.py").read_text(encoding="utf-8")
+    + "".join(Path(__file__).with_name(name).read_text(encoding="utf-8")
+              for name in _OPERATION_PARTS)
 )
 SOURCE_KEY = hashlib.sha256(SOURCE.encode()).hexdigest()
 CACHE_ATTR = "_cavi_mcp_payloads"

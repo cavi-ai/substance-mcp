@@ -59,6 +59,10 @@ def main():
         mode=mode, evaluator=evaluator, output=output, results=results, env=env, app=APP,
         server=SERVER, manifest_prefix="designer.",
         native_status="fake CLIs or no CLIs; run tests/test_designer_native.py for native",
+        probe_arguments={
+            "material_info": {"path": "single.sbsar"},
+            "graph_inspect": {"path": "source.sbs"},
+        },
     )
 
 

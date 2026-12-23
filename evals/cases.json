@@ -503,7 +503,12 @@
   "modes": [
    "protocol"
   ],
-  "error": "not reachable"
+  "equals": {
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
  },
  {
   "id": "export_presets-disconnected",
@@ -515,7 +520,12 @@
   "modes": [
    "protocol"
   ],
-  "error": "not reachable"
+  "equals": {
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
  },
  {
   "id": "open-success",
@@ -3448,5 +3458,131 @@
    "protocol"
   ],
   "error": "channel_formats"
+ },
+ {
+  "id": "bake-status-tool-disconnected",
+  "tool": "bake_status",
+  "arguments": {},
+  "kind": "unavailable",
+  "modes": [
+   "protocol"
+  ],
+  "error": "not reachable"
+ },
+ {
+  "id": "bake-status-tool-success",
+  "tool": "bake_status",
+  "arguments": {},
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/running": false,
+   "/busy": false
+  }
+ },
+ {
+  "id": "project-wait-ready-tool-disconnected",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 1
+  },
+  "kind": "unavailable",
+  "modes": [
+   "protocol"
+  ],
+  "equals": {
+   "/ready": false,
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
+ },
+ {
+  "id": "project-wait-ready-tool-success",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 10
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/ready": true,
+   "/busy": false
+  }
+ },
+ {
+  "id": "project-wait-ready-tool-timeout-range",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 3601
+  },
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "capture-channel-success",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-channel",
+   "kind": "channel",
+   "channel": "roughness"
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/kind": "channel"
+  },
+  "required": [
+   "/path",
+   "/preview"
+  ]
+ },
+ {
+  "id": "capture-missing-kind",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-missing"
+  },
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "capture-unowned",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-unowned",
+   "kind": "channel"
+  },
+  "kind": "safety",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "without_lease": true,
+  "error": "lease",
+  "absent": [
+   "capture-unowned"
+  ]
  }
 ]

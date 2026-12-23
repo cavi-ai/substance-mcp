@@ -11,6 +11,7 @@ cavi-substance-sampler-mcp run jobs/photo-to-pbr.json --json
 cavi-substance-sampler-mcp run jobs/a.json jobs/b.json --continue-on-error
 cavi-substance-sampler-mcp run jobs/photo-to-pbr.json --verbose
 cavi-substance-sampler-mcp schema
+cavi-substance-sampler-mcp photo-to-material photos/albedo.png jobs/photo-to-pbr.json
 cavi-substance-sampler-mcp doctor
 cavi-substance-sampler-mcp doctor --launch
 ```

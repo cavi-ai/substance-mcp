@@ -4,6 +4,30 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ## Unreleased
 
+### Added
+
+- Painter `inspect` action `parameters` reads generator, filter and Substance fill values.
+- Painter `capture` writes a channel PNG or a viewport and window PNG.
+- Painter `bake_status` and `project_wait_ready` are dedicated read-only tools.
+- Designer `material_info`, `graph_inspect` and `graph_catalog` are dedicated read-only tools.
+- Designer live plugin serves graph requests while Designer is running.
+- Sampler `sampler_capture` writes a 3D view PNG with `render_scene`.
+- Sampler `photo-to-material` writes a photo-to-material batch job.
+
+### Fixed
+
+- `SamplerStatus.running` accepts `null` when the process state is unknown.
+- Painter `inspect` returns `{connected: false, reason}` when Painter is unreachable.
+- Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
+- Windows is not a claimed platform.
+
+### Changed
+
+- Painter bake tools table lists `cancel` and `lease_id`.
+- Painter and Sampler in-app operations are split across sibling modules behind the same dispatch.
+- Eval catalog budgets match the dedicated read-only and capture tools.
+- Painter `capture`, `bake_status` and `project_wait_ready` advertise dedicated result schemas.
+
 ## 0.15.0 - 2026-11-21
 
 ### Added

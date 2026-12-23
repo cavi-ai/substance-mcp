@@ -16,7 +16,10 @@ CLIs (`sbscooker`, `sbsrender`, `substance3d_baker`) and native SDK graph author
 | Tool | Actions / inputs |
 | --- | --- |
 | `designer_status` | binaries, versions, packages dir, templates, workspace |
+| `material_info` | `path` of a cooked `.sbsar`; lists graphs |
 | `material` | `info` sbsar graphs; `cook` `.sbs` or `builtin` (`templates/<name>`, `packages/<name>`); `render` graph + `values` (numbers, 1–4 component lists, booleans for toggles), `images` (image input → workspace image), `resolution` (size or `[width, height]`), `seed`, `preset`, `outputs`, `format`, `bit_depth`, optional `pack`; `pack` `sources` + `pack` |
+| `graph_inspect` | `path` of a workspace `.sbs`; writes nothing |
+| `graph_catalog` | optional `path`, `query`, `offset`, `limit`; writes nothing |
 | `graph` | `create`, `edit`, `inspect`, `catalog`; new output `directory` (optional for `inspect`/`catalog`), optional source `path`, structured `recipe` |
 | `bake` | `low`, optional `high`/`cage`, `maps`, `resolution`, `antialiasing` (`none`, `2x2`, `4x4`, `8x8`), `normal_format`, distances, `udim`, name matching |
 
@@ -54,10 +57,13 @@ Unexpected defects remain opaque.
 
 ## Editable graph authoring
 
-`graph` runs Designer with its supported startup-script interface. Each request
-uses an owned batch instance and writes into a new workspace directory. It
-preserves an already-running editor by refusing to launch over it. Mutations
-save a new `.sbs` package; the input package is checked for changes afterward.
+`graph` runs Designer with its supported startup-script interface when Designer
+is idle. Each idle request uses an owned batch instance and writes into a new
+workspace directory. If Designer is already running, the same request is sent to
+the live plugin on `127.0.0.1` when that plugin answers. Install it with
+`cavi-substance-designer-mcp plugin install` and restart Designer. A running
+Designer without the plugin is refused. Mutations save a new `.sbs` package; the
+input package is checked for changes afterward.
 
 `create` accepts a graph `identifier`, `resolution`, `precision`, `seed` and
 `operations`. New graphs default to 16-bit float. `edit` preserves source

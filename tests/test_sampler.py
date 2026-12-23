@@ -51,6 +51,13 @@ class SamplerTests(unittest.TestCase):
     def create_project(self):
         return self.call("create_project", directory="projects", name="Rock")
 
+    def test_capture_writes_a_viewport_png(self):
+        self.create_project()
+        result = self.call("capture", project="projects/Rock.ssa", directory="view",
+                           asset="Rock")
+        self.assertEqual(result["path"], "view/viewport.png")
+        self.assertTrue((self.workspace / "view/viewport.png").is_file())
+
     def test_status(self):
         status = launch.status()
         self.assertTrue(status["available"])
@@ -644,7 +651,8 @@ class SamplerServerTests(unittest.TestCase):
         self.assertEqual(
             set(tools),
             {"sampler_status", "sampler_inspect", "sampler_project", "sampler_asset",
-             "sampler_layer", "sampler_export", "sampler_build", "sampler_pack"},
+             "sampler_layer", "sampler_export", "sampler_build", "sampler_pack",
+             "sampler_capture"},
         )
         self.assertTrue(tools["sampler_status"].annotations.read_only_hint)
         self.assertTrue(tools["sampler_inspect"].annotations.read_only_hint)

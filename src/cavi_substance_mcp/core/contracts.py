@@ -55,7 +55,7 @@ class SamplerStatus(Result):
     version: str | None
     scripts_dir: str
     scripts_dir_exists: bool
-    running: bool
+    running: bool | None
     workspace: str
     workspace_exists: bool
 
@@ -109,12 +109,26 @@ class PainterProject(VariantResult):
     waited_seconds: Number | None = None
 
 
+class PainterWaitReady(Result):
+    connected: bool
+    ready: bool
+    waiting_on: list[str]
+    waited_seconds: Number
+    reason: str | None = None
+    busy: bool | None = None
+    open: bool | None = None
+    file: str | None = None
+    needs_saving: bool | None = None
+
+
 class PainterInspection(VariantResult):
     shapes = (
         ("texture_sets",),
         ("presets",),
         ("resources", "truncated"),
         ("layers", "node_count", "truncated"),
+        ("connected",),
+        ("parameters",),
     )
     texture_sets: list[Record] | None = None
     presets: list[Record] | None = None
@@ -122,6 +136,20 @@ class PainterInspection(VariantResult):
     truncated: bool | None = None
     layers: list[Record] | None = None
     node_count: int | None = None
+    connected: bool | None = None
+    reason: str | None = None
+    parameters: list[Record] | None = None
+    uid: int | None = None
+
+
+class PainterCaptureResult(VariantResult):
+    shapes = (("path",), ("connected",))
+    path: str | None = None
+    kind: str | None = None
+    preview: str | None = None
+    window_preview: str | None = None
+    connected: bool | None = None
+    reason: str | None = None
 
 
 class PainterLayerResult(VariantResult):
@@ -178,6 +206,18 @@ class PainterBakeResult(VariantResult):
     running: bool | None = None
     busy: bool | None = None
     reconciled: bool | None = None
+    status: str | None = None
+    progress: Any = None
+    seconds_since_start: Number | None = None
+    mesh_maps: Record | None = None
+
+
+class PainterBakeStatus(Result):
+    busy: bool
+    running: bool
+    reconciled: bool
+    texture_sets: list[str]
+    maps: dict[str, list[str]]
     status: str | None = None
     progress: Any = None
     seconds_since_start: Number | None = None
@@ -282,6 +322,14 @@ class SamplerLayerResult(VariantResult):
     removed: str | None = None
     position: int | None = None
     exposures: list[Record] | None = None
+
+
+class SamplerCaptureResult(Result):
+    project: str
+    asset: str
+    path: str
+    preview: str
+    directory: str
 
 
 class SamplerExportResult(Result):

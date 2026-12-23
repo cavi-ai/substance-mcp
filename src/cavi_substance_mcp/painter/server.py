@@ -20,11 +20,14 @@ from ..core.actions import checked
 from ..core.contracts import (
     Ownership,
     PainterBakeResult,
+    PainterBakeStatus,
     PainterBrushResult,
+    PainterCaptureResult,
     PainterInspection,
     PainterLayerResult,
     PainterProject,
     PainterStatus,
+    PainterWaitReady,
     TextureExport,
 )
 from .client import PainterClient
@@ -204,10 +207,16 @@ async def project(
     return await painter(action, params, lease_id=lease_id)
 
 
+Uid = Annotated[StrictInt | None, Field(ge=0, description="Layer or effect uid.")]
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def inspect(
     action: Annotated[
-        Literal["texture_sets", "layer_stack", "export_presets", "shelf", "bake_settings"],
+        Literal[
+            "texture_sets", "layer_stack", "export_presets", "shelf", "bake_settings",
+            "parameters",
+        ],
         Field(description="Inspection."),
     ],
     texture_set: Annotated[
@@ -228,21 +237,29 @@ async def inspect(
         Field(description="Shelf category."),
     ] = None,
     limit: Annotated[StrictInt, Field(ge=1, le=100, description="Result limit.")] = 50,
+    uid: Uid = None,
 ) -> PainterInspection:
-    """Texture sets, layers, presets and shelf."""
-    if action == "layer_stack":
-        return await painter(
-            "layer_stack", {"texture_set": need(texture_set, "texture_set", action)}
-        )
-    if action == "shelf":
-        return await painter("shelf", {"query": query, "usage": usage, "limit": limit})
-    if action == "bake_settings":
-        return await painter("bake_settings", {"texture_set": texture_set})
-    return await painter(action)
+    """Texture sets, layers, presets, shelf and node parameters."""
+    try:
+        if action == "layer_stack":
+            return await painter(
+                "layer_stack", {"texture_set": need(texture_set, "texture_set", action)}
+            )
+        if action == "shelf":
+            return await painter("shelf", {"query": query, "usage": usage, "limit": limit})
+        if action == "bake_settings":
+            return await painter("bake_settings", {"texture_set": texture_set})
+        if action == "parameters":
+            return await painter("parameters", {
+                "texture_set": need(texture_set, "texture_set", action),
+                "uid": need(uid, "uid", action),
+            })
+        return await painter(action)
+    except (ConnectionError, TimeoutError) as exc:
+        return {"connected": False, "reason": str(exc)}
 
 
 Rgb = TypeAliasType("Rgb", tuple[UnitValue, UnitValue, UnitValue])
-Uid = Annotated[StrictInt | None, Field(ge=0)]
 LAYER_ACTIONS = {"fill": "create_fill_layer", "texture_fill": "create_texture_fill"}
 _PLACE = {"parent_uid", "above_uid"}
 _FILL = {*_PLACE, "roughness", "metallic", "values"}
@@ -596,6 +613,40 @@ async def export_textures(
         "udim_tiles": None if udim_tiles is None else [list(tile) for tile in udim_tiles],
         "padding": padding, "dilation_distance": dilation_distance, "dry_run": dry_run,
     }, lease_id=lease_id)
+
+
+@mcp.tool(annotations=WRITES)
+async def capture(
+    texture_set: Annotated[TextureSetName, Field(description="Texture set name.")],
+    directory: NewDirectory,
+    kind: Annotated[Literal["channel", "viewport"], Field(description="Capture kind.")],
+    channel: Annotated[str | None, Field(description="Channel name for kind=channel.")] = None,
+    lease_id: LeaseId = None,
+) -> PainterCaptureResult:
+    """Write a channel PNG or viewport PNG into a new workspace directory."""
+    try:
+        return await painter("capture", {
+            "texture_set": texture_set, "directory": directory, "kind": kind,
+            "channel": channel,
+        }, lease_id=lease_id)
+    except (ConnectionError, TimeoutError) as exc:
+        return {"connected": False, "reason": str(exc)}
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def bake_status() -> PainterBakeStatus:
+    """Poll a running bake until Painter is idle."""
+    return await painter("bake_status")
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def project_wait_ready(
+    timeout_seconds: Annotated[
+        StrictInt, Field(ge=1, le=3600, description="Wait seconds.")
+    ] = 60,
+) -> PainterWaitReady:
+    """Wait until the open project is editable."""
+    return await wait_until_ready(timeout_seconds)
 
 
 @mcp.tool(annotations=WRITES)

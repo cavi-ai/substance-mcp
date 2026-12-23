@@ -59,6 +59,28 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, message):
                 await designer.material(action='cook', **arguments)
 
+    async def test_painter_and_designer_catalogs_stay_within_origin_main_plus_new_tools(self):
+        painter_tools = await painter.mcp.list_tools()
+        designer_tools = await designer.mcp.list_tools()
+        painter_bytes = len(json.dumps(
+            [{'name': tool.name, 'description': tool.description,
+              'inputSchema': tool.input_schema} for tool in painter_tools],
+            separators=(',', ':')))
+        designer_bytes = len(json.dumps(
+            [{'name': tool.name, 'description': tool.description,
+              'inputSchema': tool.input_schema} for tool in designer_tools],
+            separators=(',', ':')))
+        layer_edit = next(tool for tool in painter_tools if tool.name == 'layer_edit')
+        graph = next(tool for tool in designer_tools if tool.name == 'graph')
+        self.assertLessEqual(painter_bytes, 15348)
+        self.assertLessEqual(designer_bytes, 11436)
+        self.assertLessEqual(len(json.dumps(
+            {'name': layer_edit.name, 'description': layer_edit.description,
+             'inputSchema': layer_edit.input_schema}, separators=(',', ':'))), 4331)
+        self.assertLessEqual(len(json.dumps(
+            {'name': graph.name, 'description': graph.description,
+             'inputSchema': graph.input_schema}, separators=(',', ':'))), 4621)
+
     async def test_graph_table_refuses_the_same_arguments_as_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'directory is required'):
             await designer.graph(action='create')

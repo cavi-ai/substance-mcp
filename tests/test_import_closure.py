@@ -59,11 +59,19 @@ APPLICATION_MODULES = {
     "designer/graph_native.py": {"sd"},
     "painter/native_brush.py": {"PySide6", "shiboken6", "substance_painter"},
     "painter/operations.py": {"substance_painter", "PySide6"},
+    "painter/operations_bake.py": {"substance_painter"},
+    "painter/operations_export.py": {"substance_painter"},
+    "painter/operations_layers.py": {"substance_painter"},
+    "painter/operations_project.py": {"substance_painter"},
     "receipts.py": {"cavi_mcp_core"},
     "core/workspace.py": {"cavi_mcp_core"},
     "sampler/names.py": set(),
     "sampler/targets.py": set(),
     "sampler/operations.py": {"substance_sampler"},
+    "sampler/operations_inspect.py": {"substance_sampler"},
+    "sampler/operations_layers.py": {"substance_sampler"},
+    "sampler/operations_export.py": {"substance_sampler"},
+    "sampler/operations_jobs.py": {"substance_sampler"},
 }
 
 # The probes report on themselves so that "standard library" means the probe

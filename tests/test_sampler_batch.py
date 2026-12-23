@@ -25,6 +25,14 @@ TIMEOUT = 60
 
 
 class JobModelTests(unittest.TestCase):
+    def test_photo_to_material_job_matches_the_published_recipe(self):
+        payload = job.photo_to_material_job("photos/albedo.png", "jobs/photo-to-pbr")
+        parsed = job.Job.model_validate(payload)
+        self.assertEqual([step.action for step in parsed.steps],
+                         ["create_asset", "import_images", "insert_filter",
+                          "set_parameters", "export"])
+        self.assertEqual(parsed.steps[1].import_option, "image_to_material_B2M")
+
     def test_schema_and_defaults(self):
         parsed = job.Job.model_validate(job_data())
         self.assertEqual(parsed.schema_version, 1)

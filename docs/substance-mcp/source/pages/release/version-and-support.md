@@ -15,7 +15,7 @@ result fields can still change. Every change is recorded in the repository
   channel activation, layer applies-to channels, blend parameters, preset application,
   layer removal, B2M image import, Unreal/Unity/Blender target exports and manifest
   generation.
-- Windows support for Designer and Sampler is written but has not run on Windows yet.
+- Windows is not a claimed platform until Designer and Sampler discovery has run on Windows.
 
 See the [Overview](../introduction/overview.md) for what was checked natively and what was
 tested only against a simulator.

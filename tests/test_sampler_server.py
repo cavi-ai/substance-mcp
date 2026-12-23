@@ -70,6 +70,11 @@ class ServerContractTests(unittest.TestCase):
             action="create", directory="projects", name="Rock", timeout_seconds=TIMEOUT))
         return "projects/Rock.ssa"
 
+    def test_inspect_timeout_defaults_to_two_minutes(self):
+        tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+        timeout = tools["sampler_inspect"].input_schema["properties"]["timeout_seconds"]
+        self.assertEqual(timeout.get("default"), 120)
+
     def test_inspect_project_requires_a_project(self):
         with self.assertRaisesRegex(ValueError, "project is required for action=project"):
             self.run_tool(server.sampler_inspect, action="project")

@@ -1495,5 +1495,53 @@
       "check_build": true
     },
     "error": "Missing"
+  },
+  {
+    "id": "capture-success",
+    "tool": "sampler_capture",
+    "kind": "success",
+    "modes": [
+      "simulated"
+    ],
+    "arguments": {
+      "project": "projects/Rock.ssa",
+      "asset": "Rock",
+      "directory": "view"
+    },
+    "equals": {
+      "path": "view/viewport.png"
+    },
+    "files": [
+      "view/viewport.png"
+    ]
+  },
+  {
+    "id": "capture-missing-project",
+    "tool": "sampler_capture",
+    "kind": "invalid",
+    "modes": [
+      "protocol",
+      "simulated"
+    ],
+    "arguments": {
+      "directory": "view"
+    },
+    "error": "validation"
+  },
+  {
+    "id": "capture-escape",
+    "tool": "sampler_capture",
+    "kind": "safety",
+    "modes": [
+      "simulated"
+    ],
+    "arguments": {
+      "project": "../outside/outside.ssa",
+      "directory": "view-escape"
+    },
+    "error": "inside the workspace",
+    "absent": [
+      "view-escape"
+    ]
   }
 ]

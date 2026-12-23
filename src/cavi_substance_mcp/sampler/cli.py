@@ -111,6 +111,18 @@ def main(argv=None) -> int:
 
     commands.add_parser("schema", help="Print the batch job JSON Schema")
 
+    photo = commands.add_parser(
+        "photo-to-material", help="Write a photo-to-material batch job")
+    photo.add_argument("image")
+    photo.add_argument("job")
+    photo.add_argument("--directory", default="jobs/photo-to-pbr")
+    photo.add_argument("--asset", default="PhotoPBR")
+    photo.add_argument("--project", default="Photo PBR")
+    photo.add_argument("--import-option", default="image_to_material_B2M")
+    photo.add_argument("--target", default="unreal")
+    photo.add_argument("--workspace")
+    photo.add_argument("--json", action="store_true")
+
     pack = commands.add_parser("pack", help="Pack workspace maps using a JSON spec")
     pack.add_argument("file")
     pack.add_argument("--workspace")
@@ -126,6 +138,25 @@ def main(argv=None) -> int:
     try:
         if args.command == "schema":
             print(json.dumps(job.job_schema(), indent=2))
+            return 0
+        if args.command == "photo-to-material":
+            root = workspace.existing_root(args.workspace)
+            payload = job.photo_to_material_job(
+                args.image, args.directory, asset=args.asset, project=args.project,
+                import_option=args.import_option, target=args.target)
+            job.Job.model_validate(payload)
+            path = Path(args.job)
+            if not path.is_absolute():
+                path = root / path
+            path = path.resolve()
+            if not path.is_relative_to(root) or path.suffix.lower() != ".json":
+                raise job.JobValidationError("job path must be a JSON file inside the workspace")
+            if path.exists():
+                raise job.JobValidationError("job file already exists")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            result = {"job": path.relative_to(root).as_posix(), **payload}
+            _print(result, args.json, lambda value: [f"job: {value['job']}"])
             return 0
         if args.command == "pack":
             root = workspace.existing_root(args.workspace)

@@ -181,5 +181,20 @@ class TargetExpansionTests(unittest.IsolatedAsyncioTestCase):
         }, None)])
 
 
+class CaptureTests(Fixture):
+    def test_channel_capture_writes_a_png(self):
+        result = self.client.call("capture", {
+            "texture_set": "Body", "directory": "cap", "kind": "channel",
+            "channel": "roughness"})
+        self.assertEqual(result["kind"], "channel")
+        self.assertTrue((self.root / result["path"]).is_file())
+
+    def test_channel_capture_needs_a_lease(self):
+        with self.assertRaisesRegex(RuntimeError, "lease"):
+            PainterClient(port=self.sim.port, workspace=self.root).call("capture", {
+                "texture_set": "Body", "directory": "cap", "kind": "channel"})
+        self.assertFalse((self.root / "cap").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

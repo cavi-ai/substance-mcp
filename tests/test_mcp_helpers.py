@@ -10,18 +10,22 @@ from cavi_substance_mcp.sampler import server as sampler_server
 # What each tool promises its caller. A change here is a contract change.
 EXPECTED = {
     painter_server.mcp: {
-        "painter_status": READ_ONLY, "inspect": READ_ONLY,
+        "painter_status": READ_ONLY, "inspect": READ_ONLY, "bake_status": READ_ONLY,
+        "project_wait_ready": READ_ONLY,
         "session_control": WRITES, "export_textures": WRITES, "bake": WRITES,
+        "capture": WRITES,
         "project": DESTRUCTIVE, "layer_edit": DESTRUCTIVE, "brush": DESTRUCTIVE,
         "texture_set_settings": DESTRUCTIVE,
     },
     designer_server.mcp: {
-        "designer_status": READ_ONLY, "material": WRITES, "bake": WRITES, "graph": WRITES,
+        "designer_status": READ_ONLY, "material_info": READ_ONLY, "graph_inspect": READ_ONLY,
+        "graph_catalog": READ_ONLY, "material": WRITES, "bake": WRITES, "graph": WRITES,
     },
     sampler_server.mcp: {
         "sampler_status": READ_ONLY, "sampler_inspect": READ_ONLY,
         "sampler_project": WRITES, "sampler_export": WRITES, "sampler_build": WRITES,
-        "sampler_pack": WRITES, "sampler_asset": DESTRUCTIVE, "sampler_layer": DESTRUCTIVE,
+        "sampler_pack": WRITES, "sampler_capture": WRITES, "sampler_asset": DESTRUCTIVE,
+        "sampler_layer": DESTRUCTIVE,
     },
 }
 

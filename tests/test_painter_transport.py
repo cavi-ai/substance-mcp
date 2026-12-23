@@ -82,6 +82,9 @@ class PayloadSourceTests(unittest.TestCase):
                               check=True)
         reads = dict(json.loads(done.stdout.splitlines()[-1]))
         self.assertEqual(reads["operations.py"], "utf-8")
+        for name in ("operations_project.py", "operations_export.py",
+                     "operations_layers.py", "operations_bake.py"):
+            self.assertEqual(reads[name], "utf-8")
 
 
 class MalformedReplyTests(unittest.TestCase):
