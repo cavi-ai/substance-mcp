@@ -4,6 +4,10 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ## Unreleased
 
+### Fixed
+
+- Use Pillow with the upstream ImageMath security fix.
+
 ## 0.16.0 - 2026-12-23
 
 ### Added
