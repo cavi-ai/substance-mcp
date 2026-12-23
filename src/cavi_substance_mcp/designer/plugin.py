@@ -7,6 +7,7 @@ import json
 import math
 import os
 import secrets
+import tempfile
 import threading
 import time
 from contextlib import suppress
@@ -43,7 +44,7 @@ class _MainThread:
     def call(self, request, deadline):
         _check_deadline(deadline)
         if self._qt.QThread.currentThread() is self._invoker.thread():
-            return run(request)
+            return _run_live(request, deadline)
         box = {"done": threading.Event()}
         self._invoker.submitted.emit((request, deadline, box))
         if not box["done"].wait(timeout=max(0, deadline - time.monotonic())):
@@ -56,6 +57,23 @@ class _MainThread:
 def _check_deadline(deadline):
     if time.monotonic() >= deadline:
         raise TimeoutError("Designer live graph request expired before it started")
+
+
+def _run_live(request, deadline):
+    if request["action"] not in ("create", "edit"):
+        return run(request)
+    output = Path(request["output"])
+    # The client can time out and remove its result directory during a native save.
+    # Keep the SDK's writes in a sibling directory owned by this call until it finishes.
+    with tempfile.TemporaryDirectory(
+        prefix=".cavi-designer-save-", dir=output.parent.parent
+    ) as tmp:
+        staged = Path(tmp) / output.name
+        result = run({**request, "output": str(staged)})
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Designer live graph request expired while authoring")
+        staged.replace(output)
+        return result
 
 
 def _invoker_class():
@@ -72,7 +90,7 @@ def _invoker_class():
             request, deadline, box = payload
             try:
                 _check_deadline(deadline)
-                box["result"] = run(request)
+                box["result"] = _run_live(request, deadline)
             except BaseException as exc:  # noqa: BLE001 -- envelope boundary
                 box["error"] = exc
             box["done"].set()

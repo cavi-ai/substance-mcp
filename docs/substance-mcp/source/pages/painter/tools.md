@@ -35,7 +35,7 @@
 - `texture_sets` includes resolution, UV tiles and channel formats. `layer_stack` walks groups (depth ≤ 8, ≤ 512 nodes, `truncated` flags the cut) with masks, effects, visibility, per-channel blend mode and opacity, every channel source, and the projection mode of each fill.
 - `shelf` searches resources (≤ 100) optionally filtered by `smart_material`, `smart_mask`, `material`, `generator`, `texture`, `environment`, `brush`; unfiltered results also label `filter` and `color_lut` resources. `bake_settings` lists per-set baking parameters and baked mesh maps.
 - `parameters` reads the current values of a generator, filter or Substance fill at `uid`. `inspect` returns `{connected: false, reason}` when Painter is unreachable.
-- `capture` writes a channel PNG (`kind=channel`) or the viewport and window PNGs (`kind=viewport`) into a new directory. Channel capture uses Painter export; viewport capture uses the native macOS window grab.
+- `capture` writes a channel PNG (`kind=channel`) or the viewport and window PNGs (`kind=viewport`) into a new directory. Channel capture uses Painter export. For viewport capture on macOS, select the requested Texture Set in Painter first.
 - `inspect` and `capture` return `{connected: true, busy: true, reason}` if their request times out in the queue before it is sent.
 
 ## Layers

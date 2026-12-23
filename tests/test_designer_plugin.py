@@ -40,6 +40,56 @@ class LiveBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"graphs": []})
         call.assert_called_once()
 
+    async def test_live_authoring_promotes_only_the_completed_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "authored"
+            folder.mkdir()
+            output = folder / "material.sbs"
+
+            def author(request, timeout):
+                def save(native_request):
+                    self.assertFalse(output.exists())
+                    path = Path(native_request["output"])
+                    self.assertEqual(path.parent.parent, folder.parent)
+                    path.write_text("package", encoding="utf-8")
+                    return {"graphs": []}
+
+                with patch.object(plugin, "run", side_effect=save):
+                    return plugin._run_live(request, time.monotonic() + timeout)
+
+            with (
+                patch.object(graph.apps, "running", return_value=True),
+                patch.object(bridge, "available", return_value=True),
+                patch.object(bridge, "call", side_effect=author),
+            ):
+                await graph._dispatch(Path("/Designer"), folder, {
+                    "action": "create", "output": str(output),
+                }, 5)
+            self.assertEqual(output.read_text(encoding="utf-8"), "package")
+            self.assertEqual(list(folder.parent.iterdir()), [folder])
+
+    def test_running_authoring_does_not_publish_after_the_result_directory_is_reused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "result"
+            folder.mkdir()
+            output = folder / "material.sbs"
+
+            def finish_late(request):
+                folder.rmdir()
+                folder.mkdir()
+                output.write_text("retry", encoding="utf-8")
+                Path(request["output"]).write_text("late", encoding="utf-8")
+                return {"graphs": []}
+
+            with (
+                patch.object(plugin, "run", side_effect=finish_late),
+                patch.object(plugin.time, "monotonic", return_value=2),
+                self.assertRaisesRegex(TimeoutError, "expired while authoring"),
+            ):
+                plugin._run_live({"action": "edit", "output": str(output)}, deadline=1)
+            self.assertEqual(output.read_text(encoding="utf-8"), "retry")
+            self.assertEqual(list(folder.parent.iterdir()), [folder])
+
     async def test_live_call_yields_the_event_loop(self):
         loop = asyncio.get_running_loop()
         entered = asyncio.Event()

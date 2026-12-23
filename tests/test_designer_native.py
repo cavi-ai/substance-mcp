@@ -90,8 +90,9 @@ class DesignerNativeTests(unittest.TestCase):
         with native_workspace() as folder:
             self.workspace = Path(folder) / "workspace"
             self.workspace.mkdir()
-            status, cooked, rendered = asyncio.run(self.session_calls([
+            status, info, cooked, rendered = asyncio.run(self.session_calls([
                 ("designer_status", {}),
+                ("material_info", {"path": "builtin:templates/01_02_pbr_metallic_roughness"}),
                 ("material", {"action": "cook", "builtin": "templates/01_02_pbr_metallic_roughness",
                               "directory": "cooked"}),
                 ("material", {"action": "render",
@@ -100,6 +101,7 @@ class DesignerNativeTests(unittest.TestCase):
                               "resolution": 1024, "pack": HDRP}),
             ]))
             self.assertTrue(status["available"])
+            self.assertIn("pkg://metallic_roughness", [g["url"] for g in info["graphs"]])
             self.assertIn("pkg://metallic_roughness", [g["url"] for g in cooked["graphs"]])
             maps = {key: pixels(self.workspace / path) for key, path in rendered["maps"].items()}
             packed = {item["name"]: pixels(self.workspace / item["path"])

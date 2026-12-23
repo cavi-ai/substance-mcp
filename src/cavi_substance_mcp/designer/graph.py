@@ -152,7 +152,17 @@ async def _dispatch(app, folder, request, timeout_seconds):
     if running is False:
         return await _native(app, folder, request, timeout_seconds)
     if await anyio.to_thread.run_sync(bridge.available):
-        return await anyio.to_thread.run_sync(bridge.call, request, timeout_seconds)
+        if request['action'] not in ('create', 'edit'):
+            return await anyio.to_thread.run_sync(bridge.call, request, timeout_seconds)
+        output = Path(request['output'])
+        with tempfile.TemporaryDirectory(prefix='.cavi-designer-result-', dir=folder.parent) as tmp:
+            staged = Path(tmp) / output.name
+            result = await anyio.to_thread.run_sync(
+                bridge.call, {**request, 'output': str(staged)}, timeout_seconds)
+            if not staged.is_file() or staged.stat().st_size == 0:
+                raise RuntimeError('Designer did not save the authored SBS package')
+            staged.replace(output)
+            return result
     _refuse_running()
 
 

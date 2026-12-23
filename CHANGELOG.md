@@ -4,6 +4,8 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-23
+
 ### Added
 
 - Painter `inspect` action `parameters` reads generator, filter and Substance fill values.
@@ -23,6 +25,8 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 - Painter material fill parameters are readable, and queued inspection and capture report a busy connection.
 - Designer live graph requests leave the server responsive, skip expired queued work, and unload packages they opened on failure.
 - Designer `material_info` and `graph_inspect` accept `builtin:templates/<name>` so a read with no workspace file can succeed.
+- Painter viewport capture rejects a Texture Set that is not active.
+- Designer live graph authoring keeps incomplete packages out of the output directory after a timeout.
 - Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
 - Windows is not a claimed platform.
 

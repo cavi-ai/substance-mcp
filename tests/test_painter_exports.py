@@ -3,6 +3,7 @@
 import shutil
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_texturing import Fixture
@@ -182,6 +183,16 @@ class TargetExpansionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CaptureTests(Fixture):
+    def test_viewport_capture_rejects_a_different_active_texture_set(self):
+        active = SimpleNamespace(material=lambda: SimpleNamespace(name=lambda: "Other"))
+        with (
+            patch.object(self.sim.module.textureset, "get_active_stack", return_value=active),
+            self.assertRaisesRegex(RuntimeError, "Select Texture Set 'Body'"),
+        ):
+            self.client.call("capture", {
+                "texture_set": "Body", "directory": "cap", "kind": "viewport"})
+        self.assertFalse((self.root / "cap").exists())
+
     def test_channel_capture_writes_a_png(self):
         result = self.client.call("capture", {
             "texture_set": "Body", "directory": "cap", "kind": "channel",
