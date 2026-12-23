@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import anyio.to_thread
@@ -97,11 +98,13 @@ def catalog_store(key):
 
 def load_catalog(key):
     path = catalog_store(key)
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         data = json.loads(path.read_text())
     except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
         return None
     definitions = data.get('definitions')
     if not isinstance(definitions, list) or not all(isinstance(item, str) for item in definitions):
@@ -110,7 +113,12 @@ def load_catalog(key):
 
 
 def save_catalog(key, definitions):
-    catalog_store(key).write_text(json.dumps({'definitions': definitions}))
+    """Publish the optional disk cache without exposing a partial write to readers."""
+    path = catalog_store(key)
+    with suppress(OSError), tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        staged.write_text(json.dumps({'definitions': definitions}))
+        staged.replace(path)
 
 
 async def _native(app, folder, request, timeout_seconds):

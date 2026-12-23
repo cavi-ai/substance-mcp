@@ -266,12 +266,25 @@ class FakeCliTests(unittest.TestCase):
 
     def test_builtin_material_info_cooks_a_template_without_writing_the_workspace(self):
         before = set(self.workspace.iterdir())
-        result = asyncio.run(operations.info(
-            "builtin:templates/01_02_pbr_metallic_roughness", 30))
+        with (
+            patch.object(operations, "time") as clock,
+            patch.object(proc, "run", wraps=proc.run) as run,
+        ):
+            clock.monotonic.side_effect = [10, 16]
+            result = asyncio.run(operations.info(
+                "builtin:templates/01_02_pbr_metallic_roughness", 30))
+        self.assertEqual([call.args[1] for call in run.await_args_list], [30, 24])
         self.assertEqual(result["sbsar"], "builtin:templates/01_02_pbr_metallic_roughness")
         self.assertEqual(result["graphs"][0]["url"], "pkg://metallic_roughness")
         self.assertEqual(set(self.workspace.iterdir()), before)
         self.assertEqual(self.calls()[0][0], "sbscooker")
+
+    def test_builtin_material_info_does_not_start_render_after_deadline(self):
+        with patch.object(operations, "time") as clock:
+            clock.monotonic.side_effect = [10, 40]
+            with self.assertRaisesRegex(TimeoutError, "before sbsrender info"):
+                asyncio.run(operations.info("builtin:templates/01_02_pbr_metallic_roughness", 30))
+        self.assertEqual([call[0] for call in self.calls()], ["sbscooker"])
 
     def test_cook_flags(self):
         result = asyncio.run(operations.cook(
@@ -391,6 +404,35 @@ class FakeCliTests(unittest.TestCase):
             "inspect", "builtin:templates/01_02_pbr_metallic_roughness"))
         self.assertEqual(result["action"], "inspect")
         self.assertTrue(result["simulated"])
+
+    def test_graph_catalog_rebuilds_a_non_object_disk_cache(self):
+        from cavi_substance_mcp.designer import graph, server
+
+        cache = self.workspace.parent / "catalog.json"
+        cache.write_text("[]")
+        with (
+            patch.object(graph, "catalog_store", return_value=cache),
+            patch.object(graph, "CATALOG", {}),
+        ):
+            result = asyncio.run(server.graph("catalog", query="UNI"))
+        self.assertEqual(result["definitions"], ["sbs::compositing::uniform"])
+        self.assertIn("sbs::compositing::uniform", json.loads(cache.read_text())["definitions"])
+
+    def test_graph_catalog_keeps_results_when_disk_cache_cannot_be_written(self):
+        from cavi_substance_mcp.designer import graph, server
+
+        cache = self.workspace.parent / "catalog.json"
+        cache.mkdir()
+        with (
+            patch.object(graph, "catalog_store", return_value=cache),
+            patch.object(graph, "CATALOG", {}),
+        ):
+            result = asyncio.run(server.graph("catalog", query="UNI"))
+            again = asyncio.run(server.graph("catalog", query="UNI"))
+        self.assertEqual(result["definitions"], ["sbs::compositing::uniform"])
+        self.assertEqual(again, result)
+        launches = [call for call in self.calls() if call[0] == "Adobe Substance 3D Designer"]
+        self.assertEqual(len(launches), 1)
 
     def test_bake_antialiasing_reaches_every_projecting_baker(self):
         asyncio.run(operations.bake("meshes/low.fbx", "meshes/high.fbx", None,

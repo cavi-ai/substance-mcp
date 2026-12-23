@@ -88,6 +88,7 @@ async def info(sbsar: str, timeout: float) -> dict:
         tool = runner.installation().require("sbscooker")
         with tempfile.TemporaryDirectory(prefix="cavi-designer-info-") as temp:
             dest = Path(temp)
+            deadline = time.monotonic() + timeout
             result = await proc.run([
                 tool, "--inputs", cooked, "--output-path", dest,
                 "--expose-output-size", "1", "--expose-random-seed", "1",
@@ -97,7 +98,11 @@ async def info(sbsar: str, timeout: float) -> dict:
                 raise RuntimeError(runner.failure(result, "sbscooker"))
             if not sbsar_path.is_file() or sbsar_path.stat().st_size == 0:
                 raise RuntimeError("sbscooker exited 0 but wrote no .sbsar")
-            graphs = await graphs_of(sbsar_path, timeout)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Material info used its {timeout} s before sbsrender info started")
+            graphs = await graphs_of(sbsar_path, remaining)
         return {"sbsar": sbsar, "graphs": graphs, "presets": None}
     path = source(sbsar, {".sbsar"})
     return {"sbsar": rel(path), "graphs": await graphs_of(path, timeout), "presets": None}
