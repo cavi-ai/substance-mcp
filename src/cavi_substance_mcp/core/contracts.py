@@ -137,6 +137,7 @@ class PainterInspection(VariantResult):
     layers: list[Record] | None = None
     node_count: int | None = None
     connected: bool | None = None
+    busy: bool | None = None
     reason: str | None = None
     parameters: list[Record] | None = None
     uid: int | None = None
@@ -149,6 +150,7 @@ class PainterCaptureResult(VariantResult):
     preview: str | None = None
     window_preview: str | None = None
     connected: bool | None = None
+    busy: bool | None = None
     reason: str | None = None
 
 

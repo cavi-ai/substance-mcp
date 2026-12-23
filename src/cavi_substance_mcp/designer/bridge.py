@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -55,12 +56,15 @@ def call(request: dict, timeout_seconds: float) -> dict:
     state = load_state()
     if state is None:
         raise RuntimeError("Designer live plugin is not reachable")
-    reply = _request(state, "POST", "/run", request, timeout_seconds)
+    # The client and plugin share the system monotonic clock on this host.
+    deadline = time.monotonic() + timeout_seconds
+    reply = _request(state, "POST", "/run", {"deadline": deadline, "request": request},
+                     timeout_seconds)
     if not reply.get("ok"):
         error = str(reply.get("error") or "Designer live plugin failed")
         kind, _, message = error.partition(": ")
         mapped = {"ValueError": ValueError, "FileExistsError": FileExistsError,
-                  "TypeError": TypeError, "RuntimeError": RuntimeError}.get(kind, RuntimeError)
+                  "TypeError": TypeError, "TimeoutError": TimeoutError}.get(kind, RuntimeError)
         raise mapped(message or error)
     result = reply.get("result")
     if not isinstance(result, dict):

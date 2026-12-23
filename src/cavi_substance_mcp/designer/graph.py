@@ -5,6 +5,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import anyio.to_thread
 from cavi_mcp_core import apps, proc
 
 from .. import receipts
@@ -99,10 +100,6 @@ async def _native(app, folder, request, timeout_seconds):
     return reply.get('result')
 
 
-def _live():
-    return bridge.available()
-
-
 def _refuse_running():
     raise RuntimeError(
         'Designer is running or its state is unknown; nothing launched. '
@@ -114,8 +111,8 @@ async def _dispatch(app, folder, request, timeout_seconds):
     running = apps.running(app)
     if running is False:
         return await _native(app, folder, request, timeout_seconds)
-    if _live():
-        return bridge.call(request, timeout_seconds)
+    if await anyio.to_thread.run_sync(bridge.available):
+        return await anyio.to_thread.run_sync(bridge.call, request, timeout_seconds)
     _refuse_running()
 
 

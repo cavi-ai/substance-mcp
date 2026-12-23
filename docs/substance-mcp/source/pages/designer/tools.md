@@ -64,6 +64,8 @@ the live plugin on `127.0.0.1` when that plugin answers. Install it with
 `cavi-substance-designer-mcp plugin install` and restart Designer. A running
 Designer without the plugin is refused. Mutations save a new `.sbs` package; the
 input package is checked for changes afterward.
+Close the source package before a live graph request. A live request that expires
+while queued will be skipped when Designer becomes available.
 
 `create` accepts a graph `identifier`, `resolution`, `precision`, `seed` and
 `operations`. New graphs default to 16-bit float. `edit` preserves source

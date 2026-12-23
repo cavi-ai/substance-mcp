@@ -18,6 +18,8 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 - `SamplerStatus.running` accepts `null` when the process state is unknown.
 - Painter `inspect` returns `{connected: false, reason}` when Painter is unreachable.
+- Painter material fill parameters are readable, and queued inspection and capture report a busy connection.
+- Designer live graph requests leave the server responsive, skip expired queued work, and unload packages they opened on failure.
 - Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
 - Windows is not a claimed platform.
 

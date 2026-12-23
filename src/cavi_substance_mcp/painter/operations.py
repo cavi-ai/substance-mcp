@@ -1007,35 +1007,22 @@ def _parameter_rows(source):
     return rows
 
 
-def _node_source(node):
-    if hasattr(node, "get_source"):
-        try:
-            source = node.get_source()
-        except TypeError:
-            source = None
-        if source is not None and hasattr(source, "get_parameters"):
-            return source
-    if hasattr(node, "get_material_source"):
-        try:
-            source = node.get_material_source()
-        except Exception:  # noqa: BLE001 -- fill layers outside material mode
-            source = None
-        if source is not None and hasattr(source, "get_parameters"):
-            return source
-    return None
-
-
 def _parameters(params):
-    from substance_painter import layerstack, textureset
+    from substance_painter import layerstack, source, textureset
 
     texture_set = required(params, "texture_set")
     uid = params.get("uid")
     textureset.Stack.from_name(texture_set)
     node = node_by_uid(layerstack, uid, texture_set)
-    source = _node_source(node)
-    if source is None:
+    value = None
+    if isinstance(node, (layerstack.FillLayerNode, layerstack.FillEffectNode)):
+        if node.source_mode == source.SourceMode.Material:
+            value = node.get_material_source()
+    elif isinstance(node, (layerstack.GeneratorEffectNode, layerstack.FilterEffectNode)):
+        value = node.get_source()
+    if not hasattr(value, "get_parameters"):
         raise ValueError("uid must be a generator, filter or Substance fill with parameters")
-    return {"uid": uid, "parameters": _parameter_rows(source)}
+    return {"uid": uid, "parameters": _parameter_rows(value)}
 
 
 _COLOR_CAPTURE = frozenset({

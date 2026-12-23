@@ -30,7 +30,7 @@ from ..core.contracts import (
     PainterWaitReady,
     TextureExport,
 )
-from .client import PainterClient
+from .client import PainterBusy, PainterClient
 from .targets import expand
 
 mcp = Server(
@@ -255,6 +255,8 @@ async def inspect(
                 "uid": need(uid, "uid", action),
             })
         return await painter(action)
+    except PainterBusy as exc:
+        return {"connected": True, "busy": True, "reason": str(exc)}
     except (ConnectionError, TimeoutError) as exc:
         return {"connected": False, "reason": str(exc)}
 
@@ -629,6 +631,8 @@ async def capture(
             "texture_set": texture_set, "directory": directory, "kind": kind,
             "channel": channel,
         }, lease_id=lease_id)
+    except PainterBusy as exc:
+        return {"connected": True, "busy": True, "reason": str(exc)}
     except (ConnectionError, TimeoutError) as exc:
         return {"connected": False, "reason": str(exc)}
 

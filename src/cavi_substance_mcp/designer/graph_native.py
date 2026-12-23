@@ -2,6 +2,7 @@
 
 import importlib
 import math
+from contextlib import ExitStack
 
 
 def unpack(value):
@@ -160,7 +161,7 @@ def expose(graph, node, spec):
     fn.setOutputNode(get_node, True)
 
 
-def apply(graph, operations, package_manager, libraries):
+def apply(graph, operations, library_package):
     from sd.api.sdbasetypes import float2
     from sd.api.sdproperty import SDPropertyCategory
     from sd.api.sdtypeusage import SDTypeUsage
@@ -190,7 +191,7 @@ def apply(graph, operations, package_manager, libraries):
             item = register(spec['key'], graph.newNode(spec['definition']), spec['position'])
             set_values(item, spec['values'])
         elif action == 'instance':
-            library = package_manager.loadUserPackage(libraries[spec['package']], False, False)
+            library = library_package(spec['package'])
             resource = library.findResourceFromUrl(spec['resource'].split('?', 1)[0])
             if resource is None:
                 raise ValueError(f'Library resource not found: {spec["resource"]}')
@@ -261,16 +262,38 @@ def describe(graph):
 
 def run(request):
     import sd
+
+    manager = sd.getContext().getSDApplication().getPackageMgr()
+    source = request.get('path')
+    if source and manager.getUserPackageFromFilePath(source) is not None:
+        raise RuntimeError('Close the source package in Designer before running this graph request')
+    package = manager.loadUserPackage(source, False, False) if source else manager.newUserPackage()
+    if package is None:
+        raise RuntimeError('Designer could not open the graph package')
+
+    with ExitStack() as dependencies:
+        def library_package(name):
+            path = request['libraries'][name]
+            library = manager.getUserPackageFromFilePath(path)
+            if library is None:
+                library = manager.loadUserPackage(path, False, False)
+                if library is None:
+                    raise RuntimeError(f'Designer could not open library package {name}')
+                dependencies.callback(manager.unloadUserPackage, library)
+            return library
+
+        try:
+            return _run_graph(request, manager, package, library_package)
+        finally:
+            manager.unloadUserPackage(package)
+
+
+def _run_graph(request, manager, package, library_package):
     from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
     from sd.api.sdbasetypes import int2
     from sd.api.sdproperty import SDPropertyCategory, SDPropertyInheritanceMethod
 
-    manager = sd.getContext().getSDApplication().getPackageMgr()
     recipe, action = request['recipe'], request['action']
-    if request.get('path'):
-        package = manager.loadUserPackage(request['path'], False, False)
-    else:
-        package = manager.newUserPackage()
     graphs = [r for r in package.getChildrenResources(True) if isinstance(r, SDSBSCompGraph)]
     if action == 'create':
         graph = SDSBSCompGraph.sNew(package)
@@ -327,10 +350,9 @@ def run(request):
                 prop = graph.getPropertyFromId('$format', SDPropertyCategory.Input)
                 graph.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
                 set_values(graph, {'$format': fmt})
-            aliases = apply(graph, recipe.get('operations', []), manager, request['libraries'])
+            aliases = apply(graph, recipe.get('operations', []), library_package)
             manager.savePackageAs(package, request['output'])
         else:
             aliases = {}
         result = {'graphs': [describe(g) for g in graphs], 'node_ids': aliases}
-    manager.unloadUserPackage(package)
     return result

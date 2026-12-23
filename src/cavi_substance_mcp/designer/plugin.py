@@ -4,9 +4,12 @@ Adobe loads this through initializeSDPlugin(). The host talks to 127.0.0.1 only.
 """
 
 import json
+import math
 import os
 import secrets
 import threading
+import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -37,16 +40,22 @@ class _MainThread:
         self._invoker = _Invoker()
         self._invoker.moveToThread(app.thread())
 
-    def call(self, request):
+    def call(self, request, deadline):
+        _check_deadline(deadline)
         if self._qt.QThread.currentThread() is self._invoker.thread():
             return run(request)
         box = {"done": threading.Event()}
-        self._invoker.submitted.emit({"request": request, "box": box})
-        if not box["done"].wait(timeout=3600):
+        self._invoker.submitted.emit((request, deadline, box))
+        if not box["done"].wait(timeout=max(0, deadline - time.monotonic())):
             raise TimeoutError("Designer live plugin timed out")
         if "error" in box:
             raise box["error"]
         return box["result"]
+
+
+def _check_deadline(deadline):
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Designer live graph request expired before it started")
 
 
 def _invoker_class():
@@ -60,9 +69,10 @@ def _invoker_class():
             self.submitted.connect(self._run, qt.Qt.QueuedConnection)
 
         def _run(self, payload):
-            box = payload["box"]
+            request, deadline, box = payload
             try:
-                box["result"] = run(payload["request"])
+                _check_deadline(deadline)
+                box["result"] = run(request)
             except BaseException as exc:  # noqa: BLE001 -- envelope boundary
                 box["error"] = exc
             box["done"].set()
@@ -125,13 +135,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"ok": False, "error": "ValueError: request body is invalid"})
             return
         try:
-            request = json.loads(self.rfile.read(length).decode())
-            if not isinstance(request, dict):
+            payload = json.loads(self.rfile.read(length).decode())
+            if not isinstance(payload, dict) or not isinstance(payload.get("request"), dict):
                 raise ValueError("request must be an object")
-            result = _MAIN.call(request)
-            self._send(200, {"ok": True, "result": result})
+            deadline = payload.get("deadline")
+            if type(deadline) not in (int, float) or not math.isfinite(deadline):
+                raise ValueError("request must include a finite deadline")
+            result = _MAIN.call(payload["request"], deadline)
+            reply = {"ok": True, "result": result}
         except Exception as exc:  # noqa: BLE001 -- envelope boundary
-            self._send(200, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        # A client can time out before the plugin sends its reply.
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self._send(200, reply)
 
 
 def start():

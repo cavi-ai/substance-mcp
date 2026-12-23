@@ -147,6 +147,19 @@ class TimeoutTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inspection_and_capture_report_busy_as_connected(self):
+        cases = (
+            ("inspect", {"action": "texture_sets"}),
+            ("capture", {"texture_set": "Body", "directory": "capture", "kind": "viewport"}),
+        )
+        for tool, arguments in cases:
+            with self.subTest(tool=tool), patch.object(
+                    PainterClient, "call", side_effect=painter_client.PainterBusy("not sent")):
+                reply = await server.mcp.call_tool(tool, arguments)
+                self.assertEqual(reply.structured_content, {
+                    "connected": True, "busy": True, "reason": "not sent",
+                })
+
     async def test_every_painter_tool_is_a_coroutine(self):
         tools = await server.mcp.list_tools()
         self.assertTrue(tools)
