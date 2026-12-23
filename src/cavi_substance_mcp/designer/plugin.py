@@ -7,13 +7,14 @@ import json
 import math
 import os
 import secrets
+import tempfile
 import threading
 import time
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .bridge import state_path
+from .bridge import PROTOCOL, state_path, take_request
 from .graph_native import run
 
 _SERVER = None
@@ -43,7 +44,7 @@ class _MainThread:
     def call(self, request, deadline):
         _check_deadline(deadline)
         if self._qt.QThread.currentThread() is self._invoker.thread():
-            return run(request)
+            return _run_live(request, deadline)
         box = {"done": threading.Event()}
         self._invoker.submitted.emit((request, deadline, box))
         if not box["done"].wait(timeout=max(0, deadline - time.monotonic())):
@@ -56,6 +57,23 @@ class _MainThread:
 def _check_deadline(deadline):
     if time.monotonic() >= deadline:
         raise TimeoutError("Designer live graph request expired before it started")
+
+
+def _run_live(request, deadline):
+    if request["action"] not in ("create", "edit"):
+        return run(request)
+    output = Path(request["output"])
+    # The client can time out and remove its result directory during a native save.
+    # Keep the SDK's writes in a sibling directory owned by this call until it finishes.
+    with tempfile.TemporaryDirectory(
+        prefix=".cavi-designer-save-", dir=output.parent.parent
+    ) as tmp:
+        staged = Path(tmp) / output.name
+        result = run({**request, "output": str(staged)})
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Designer live graph request expired while authoring")
+        staged.replace(output)
+        return result
 
 
 def _invoker_class():
@@ -72,7 +90,7 @@ def _invoker_class():
             request, deadline, box = payload
             try:
                 _check_deadline(deadline)
-                box["result"] = run(request)
+                box["result"] = _run_live(request, deadline)
             except BaseException as exc:  # noqa: BLE001 -- envelope boundary
                 box["error"] = exc
             box["done"].set()
@@ -86,8 +104,11 @@ _Invoker = None
 def _write_state(port, token):
     path = state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"port": port, "token": token}), encoding="utf-8")
-    os.chmod(path, 0o600)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        staged.write_text(json.dumps({"port": port, "token": token}), encoding="utf-8")
+        staged.chmod(0o600)
+        staged.replace(path)
 
 
 def _clear_state():
@@ -121,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self._send(404, {"ok": False, "error": "RuntimeError: not found"})
             return
-        self._send(200, {"ok": True})
+        self._send(200, {"ok": True, "protocol": PROTOCOL})
 
     def do_POST(self):
         if not self._authorized():
@@ -130,14 +151,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/run":
             self._send(404, {"ok": False, "error": "RuntimeError: not found"})
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > 8 * 1024 * 1024:
-            self._send(400, {"ok": False, "error": "ValueError: request body is invalid"})
-            return
         try:
-            payload = json.loads(self.rfile.read(length).decode())
-            if not isinstance(payload, dict) or not isinstance(payload.get("request"), dict):
-                raise ValueError("request must be an object")
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= 128:
+                raise ValueError("Designer bridge request body is invalid")
+            message = json.loads(self.rfile.read(length).decode())
+            if not isinstance(message, dict) or message.keys() != {"id"}:
+                raise ValueError("Designer bridge accepts a request ID")
+            payload = take_request(message["id"])
             deadline = payload.get("deadline")
             if type(deadline) not in (int, float) or not math.isfinite(deadline):
                 raise ValueError("request must include a finite deadline")

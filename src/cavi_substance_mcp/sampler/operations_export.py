@@ -28,6 +28,24 @@ def _capture(ssa, root, args) -> dict:
             "directory": rel(root, folder),
         }
 
+
+def _run_export(ssa, asset, options):
+    class ExportController(ssa.ExportController):
+        failure = None
+
+        def on_failed(self):
+            self.failure = "failed"
+
+        def on_canceled(self):
+            self.failure = "canceled"
+
+    controller = ExportController()
+    asset.export_material(**options, controller=controller)
+    controller.wait()
+    if controller.failure:
+        raise RuntimeError(f"Sampler export {controller.failure}")
+
+
 def _export(ssa, root, args) -> dict:
     started = time.monotonic()
     fmt = args.get("format", "sbsar")
@@ -89,14 +107,12 @@ def _export(ssa, root, args) -> dict:
         return {**plan, "files": []}
     with new_output_directory(root, directory_name) as destination:
         ssa.wait_for_computation()
-        controller = ssa.ExportController()
         options = {
             "path": str(destination),
             "format": getattr(ssa.MaterialExportFormat, fmt),
             "material_type": getattr(ssa.MaterialType, material_type),
             "channels": channels or [],
             "subfolder": bool(args.get("subfolder", False)),
-            "controller": controller,
         }
         if preset is not None:
             options["preset"] = preset
@@ -112,8 +128,7 @@ def _export(ssa, root, args) -> dict:
                 with tempfile.TemporaryDirectory(prefix=".cavi-groups-", dir=destination) as stage:
                     options["path"] = stage
                     options["format"] = ssa.MaterialExportFormat.sbs
-                    asset.export_material(**options)
-                    controller.wait()
+                    _run_export(ssa, asset, options)
                     staged = _wait_files(Path(stage), wait_seconds, ())
                     sources = [path for path in staged if path.suffix.lower() == ".sbs"]
                     if len(sources) != 1:
@@ -139,13 +154,9 @@ def _export(ssa, root, args) -> dict:
                     else:
                         options["path"] = str(destination)
                         options["format"] = ssa.MaterialExportFormat.sbsar
-                        controller = ssa.ExportController()
-                        options["controller"] = controller
-                        asset.export_material(**options)
-                        controller.wait()
+                        _run_export(ssa, asset, options)
             else:
-                asset.export_material(**options)
-                controller.wait()
+                _run_export(ssa, asset, options)
                 if groups and fmt == "sbs":
                     files = _wait_files(destination, wait_seconds, ())
                     for source in files:

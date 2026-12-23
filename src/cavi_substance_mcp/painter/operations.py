@@ -1055,6 +1055,10 @@ def _capture(params, root):
         return {"path": path, "kind": "channel", "preview": path}
     if kind != "viewport":
         raise ValueError("kind must be channel or viewport")
+    active = textureset.get_active_stack()
+    if active is None or active.material().name() != texture_set:
+        raise ValueError(
+            f"Select Texture Set {texture_set!r} in Painter before capturing its viewport")
     folder = workspace_paths.output_path(root(), directory)
     with new_output_directory(folder):
         native_brush.capture_view(folder)

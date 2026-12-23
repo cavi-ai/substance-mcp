@@ -41,7 +41,7 @@ verified before Sampler imports it, and the result includes `verified` and `sour
 
 | Target | Default preset | Texture output |
 | --- | --- | --- |
-| `unreal` | Unreal Engine 4 | basecolor, normal, packed ORM |
+| `unreal` | Unreal Engine 5 | basecolor, normal, packed ORM |
 | `unity` | Unity HD Render Pipeline Standard | basecolor, normal, mask map |
 | `blender` | Blender Cycles/Eevee | basecolor, normal, roughness, metallic |
 | `generic` | none | caller-selected channels |

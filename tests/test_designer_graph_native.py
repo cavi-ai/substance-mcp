@@ -9,11 +9,12 @@ from pathlib import Path
 
 import numpy as np
 import png
+from cavi_mcp_core import apps
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from native_workspace import native_workspace
 
-from cavi_substance_mcp.designer import runner
+from cavi_substance_mcp.designer import bridge, graph, runner
 
 INSTALL = runner.installation()
 EXECUTABLES = ('Adobe Substance 3D Designer', 'Adobe Substance 3D Designer.exe')
@@ -39,6 +40,15 @@ class DesignerGraphNativeTests(unittest.TestCase):
     def test_graph_wiring_library_instances_and_higher_precision_round_trip(self):
         with native_workspace() as folder:
             asyncio.run(self.operations_round_trip(Path(folder)))
+
+    @unittest.skipUnless(os.environ.get('CAVI_DESIGNER_LIVE_NATIVE') == '1',
+                         'set CAVI_DESIGNER_LIVE_NATIVE=1 for a running Designer with the plugin')
+    def test_live_plugin_authoring_survives_save_cook_and_render(self):
+        self.assertIs(apps.running(graph.executable()), True)
+        self.assertTrue(bridge.available(), 'Restart Designer with the current live plugin')
+        with native_workspace() as folder:
+            asyncio.run(self.exercise(Path(folder)))
+        self.assertTrue(bridge.available())
 
     async def operations_round_trip(self, root):
         parameters = StdioServerParameters(

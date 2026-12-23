@@ -18,9 +18,9 @@ FILTERS = [
 ]
 MATERIALS = ["Brick", "Fabric", "Metal"]
 GENERATORS = ["Noise", "Gradient", "Cells"]
-PRESETS = ["Unreal Engine 4", "Blender Cycles/Eevee", "Unity HD Render Pipeline Standard"]
+PRESETS = ["Unreal Engine 5", "Blender Cycles/Eevee", "Unity HD Render Pipeline Standard"]
 PRESET_MAPS = {
-    "Unreal Engine 4": ["basecolor", "normal", "occlusionroughnessmetallic"],
+    "Unreal Engine 5": ["basecolor", "normal", "occlusionroughnessmetallic"],
     "Unity HD Render Pipeline Standard": ["basecolor", "normal", "maskmap"],
     "Blender Cycles/Eevee": ["basecolor", "normal", "roughness", "metallic"],
 }
@@ -346,6 +346,9 @@ class Asset:
             return str(target)
         fmt = str(format)
         mode = os.environ.get("FAKE_SAMPLER_EXPORT")
+        if mode == "controller-failed":
+            controller.on_failed()
+            return str(target)
         if fmt in ("sbsar", "sbs"):
             written = [target / f"{name}.{fmt}"]
         else:
