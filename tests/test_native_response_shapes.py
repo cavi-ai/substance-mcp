@@ -97,6 +97,8 @@ def cases():
                 "maps": {},
                 "mesh_maps": {},
             },
+            {"connected": False, "reason": "refused"},
+            {"connected": True, "busy": True, "reason": "queued"},
         ],
         "PainterLayerResult": [
             {

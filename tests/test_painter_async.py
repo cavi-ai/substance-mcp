@@ -147,6 +147,22 @@ class TimeoutTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bake_status_reports_busy_while_a_request_holds_the_gate(self):
+        with FakePainter() as painter, patch.dict(
+                os.environ, {"CAVI_PAINTER_PORT": str(painter.port)}):
+            gate = painter_client._gate(painter.port)
+            with gate.lock:
+                gate.operation = "export_textures"
+                try:
+                    reply = await asyncio.wait_for(server.mcp.call_tool("bake_status", {}), 2)
+                finally:
+                    gate.operation = None
+            result = reply.structured_content
+            self.assertTrue(result["connected"])
+            self.assertTrue(result["busy"])
+            self.assertIn("export_textures", result["reason"])
+            self.assertEqual(painter.total, 0)
+
     async def test_inspection_and_capture_report_busy_as_connected(self):
         cases = (
             ("inspect", {"action": "texture_sets"}),

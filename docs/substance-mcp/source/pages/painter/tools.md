@@ -28,7 +28,7 @@
 - `save_template` writes the active Texture Set as `<name>.spt` into a new directory. `export_mesh` writes `mesh.<mesh_format>` (`fbx`, `obj`, `gltf`, `usd`, `dae`, `ply`; base mesh, no tessellation). Each writes a receipt manifest.
 - `update_resources` applies resources Painter has reloaded but the project still references (`list_project_outdated_resources`) in one native replacement; on error nothing changes.
 - `display` reads, or with `display` sets, `environment` and `color_lut` (shelf name or `resource://` URL) and `tone_mapping` (`Linear`, `ACES`; null on color-managed projects). A failure restores the previous settings.
-- `wait_ready` polls status until `open && !busy && edition_state` or the timeout; read-only.
+- `wait_ready` polls status until `open && !busy && edition_state` or the timeout; read-only. It returns immediately when Painter is unreachable.
 
 ## Inspection
 
@@ -73,7 +73,7 @@ A failure restores the previous projection. When the request included symmetry a
 
 ## Baking
 
-- `bake start` configures the selected sets (default all), disables the others, starts `bake_selected_textures_async` and returns. Poll `bake status` or `bake_status` until `busy=false`; `status` is `Success`, `Cancel` or `Fail`. `bake cancel` requests a stop. High-poly and cage meshes are workspace files passed as file URLs. Other edits are refused while baking. `project_wait_ready` is the dedicated wait for an editable project.
+- `bake start` configures the selected sets (default all), disables the others, starts `bake_selected_textures_async` and returns. Poll `bake status` or `bake_status` until `busy=false`; `status` is `Success`, `Cancel` or `Fail`. `bake_status` returns `{connected: false, reason}` when Painter is unreachable. `bake cancel` requests a stop. High-poly and cage meshes are workspace files passed as file URLs. Other edits are refused while baking. `project_wait_ready` is the dedicated wait for an editable project.
 
 ## Timeouts
 
