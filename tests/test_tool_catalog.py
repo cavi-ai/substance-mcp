@@ -73,13 +73,13 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         layer_edit = next(tool for tool in painter_tools if tool.name == 'layer_edit')
         graph = next(tool for tool in designer_tools if tool.name == 'graph')
         self.assertLessEqual(painter_bytes, 15348)
-        self.assertLessEqual(designer_bytes, 11436)
+        self.assertLessEqual(designer_bytes, 11667)
         self.assertLessEqual(len(json.dumps(
             {'name': layer_edit.name, 'description': layer_edit.description,
              'inputSchema': layer_edit.input_schema}, separators=(',', ':'))), 4331)
         self.assertLessEqual(len(json.dumps(
             {'name': graph.name, 'description': graph.description,
-             'inputSchema': graph.input_schema}, separators=(',', ':'))), 4621)
+             'inputSchema': graph.input_schema}, separators=(',', ':'))), 4644)
 
     async def test_graph_table_refuses_the_same_arguments_as_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'directory is required'):

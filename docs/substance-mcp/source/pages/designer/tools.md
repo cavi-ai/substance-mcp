@@ -16,9 +16,9 @@ CLIs (`sbscooker`, `sbsrender`, `substance3d_baker`) and native SDK graph author
 | Tool | Actions / inputs |
 | --- | --- |
 | `designer_status` | binaries, versions, packages dir, templates, workspace |
-| `material_info` | `path` of a cooked `.sbsar`; lists graphs |
+| `material_info` | `path` of a cooked `.sbsar` or `builtin:templates/<name>`; lists graphs |
 | `material` | `info` sbsar graphs; `cook` `.sbs` or `builtin` (`templates/<name>`, `packages/<name>`); `render` graph + `values` (numbers, 1–4 component lists, booleans for toggles), `images` (image input → workspace image), `resolution` (size or `[width, height]`), `seed`, `preset`, `outputs`, `format`, `bit_depth`, optional `pack`; `pack` `sources` + `pack` |
-| `graph_inspect` | `path` of a workspace `.sbs`; writes nothing |
+| `graph_inspect` | `path` of a workspace `.sbs` or `builtin:templates/<name>`; writes nothing |
 | `graph_catalog` | optional `path`, `query`, `offset`, `limit`; writes nothing |
 | `graph` | `create`, `edit`, `inspect`, `catalog`; new output `directory` (optional for `inspect`/`catalog`), optional source `path`, structured `recipe` |
 | `bake` | `low`, optional `high`/`cage`, `maps`, `resolution`, `antialiasing` (`none`, `2x2`, `4x4`, `8x8`), `normal_format`, distances, `udim`, name matching |
@@ -76,7 +76,8 @@ texture inputs are connected through their ports.
 
 Without `directory`, `inspect` and `catalog` write nothing to the workspace:
 `inspect` checks the source package is unchanged afterward, and `catalog` results are
-cached per Designer version, so later queries do not relaunch Designer.
+cached per Designer version, so later queries do not relaunch Designer. `inspect` and
+`catalog` accept `builtin:templates/<name>` and `builtin:packages/<name>`.
 
 Use `catalog` to discover native definition IDs. An exact definition query also
 returns input/output property types, defaults and connectability. `path` may name

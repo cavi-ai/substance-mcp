@@ -1,8 +1,10 @@
 """Run one native Designer graph transaction, preserving its input packages."""
 
+import hashlib
 import json
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import anyio.to_thread
@@ -81,6 +83,44 @@ def libraries(operations, root):
 CATALOG = {}
 
 
+def query_source(action, path, root):
+    if not path:
+        return None
+    if action in ('inspect', 'catalog'):
+        return package_source(path, root)
+    return workspace.input_file(root, path, {'.sbs'})
+
+
+def catalog_store(key):
+    digest = hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f'cavi-designer-catalog-{digest}.json'
+
+
+def load_catalog(key):
+    path = catalog_store(key)
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    definitions = data.get('definitions')
+    if not isinstance(definitions, list) or not all(isinstance(item, str) for item in definitions):
+        return None
+    return {'definitions': definitions, 'schemas': {}}
+
+
+def save_catalog(key, definitions):
+    """Publish the optional disk cache without exposing a partial write to readers."""
+    path = catalog_store(key)
+    with suppress(OSError), tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        staged.write_text(json.dumps({'definitions': definitions}))
+        staged.replace(path)
+
+
 async def _native(app, folder, request, timeout_seconds):
     """Run one request in a fresh Designer whose files live in ``folder``; its result."""
     request_path = folder / '.graph-request.json'
@@ -131,8 +171,7 @@ async def query(action, path=None, query='', offset=0, limit=100, timeout_second
     if action == 'inspect' and path is None:
         raise ValueError('inspect needs path')
     root = workspace.root(create=True)
-    source = (package_source(path, root) if action == 'catalog' and path else
-              workspace.input_file(root, path, {'.sbs'}) if path else None)
+    source = query_source(action, path, root)
     app = executable()
 
     async def run(request):
@@ -145,10 +184,14 @@ async def query(action, path=None, query='', offset=0, limit=100, timeout_second
         if receipts.sha256_file(source) != digest:
             raise RuntimeError('Source package changed during the query; query again')
         return {**value, 'action': action}
-    key = (str(app), await runner.version(runner.installation().require('sbsrender')))
+    key = (str(app), await runner.version(runner.installation().require('sbsrender')), str(root))
     if key not in CATALOG:
-        value = await run(_request('catalog', limit=10**9))
-        CATALOG[key] = {'definitions': value['definitions'], 'schemas': {}}
+        cached = load_catalog(key)
+        if cached is None:
+            value = await run(_request('catalog', limit=10**9))
+            cached = {'definitions': value['definitions'], 'schemas': {}}
+            save_catalog(key, cached['definitions'])
+        CATALOG[key] = cached
     known = CATALOG[key]
     found = [item for item in known['definitions'] if query.lower() in item.lower()]
     result = {'action': action, 'definitions': found[offset:offset + limit],
@@ -172,8 +215,7 @@ async def invoke(action, directory, path=None, recipe=None, query='', offset=0, 
         raise ValueError('create does not accept a source path')
     recipe = GraphRecipe.model_validate(recipe or {})
     data = recipe_data(recipe)
-    source = (package_source(path, root) if action == 'catalog' and path else
-              workspace.input_file(root, path, {'.sbs'}) if path else None)
+    source = query_source(action, path, root)
     source_hash = receipts.sha256_file(source) if source else None
     dependencies = libraries(data['operations'], root)
     app = executable()
