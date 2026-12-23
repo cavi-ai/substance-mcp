@@ -214,15 +214,14 @@ Uid = Annotated[StrictInt | None, Field(ge=0, description="Layer or effect uid."
 async def inspect(
     action: Annotated[
         Literal[
-            "texture_sets", "layer_stack", "export_presets", "shelf", "bake_settings",
-            "parameters",
+            "texture_sets", "layer_stack", "export_presets", "shelf", "bake_settings", "parameters",
         ],
-        Field(description="Inspection."),
+        Field(description="Read."),
     ],
     texture_set: Annotated[
-        TextureSetName | None, Field(description="Set name filter.")
+        TextureSetName | None, Field(description="Set filter.")
     ] = None,
-    query: Annotated[str, Field(max_length=128, description="shelf search text.")] = "",
+    query: Annotated[str, Field(max_length=128, description="Shelf query.")] = "",
     usage: Annotated[
         Literal[
             "smart_material",
@@ -234,12 +233,12 @@ async def inspect(
             "brush",
         ]
         | None,
-        Field(description="Shelf category."),
+        Field(description="Shelf type."),
     ] = None,
-    limit: Annotated[StrictInt, Field(ge=1, le=100, description="Result limit.")] = 50,
+    limit: Annotated[StrictInt, Field(ge=1, le=100, description="Max results.")] = 50,
     uid: Uid = None,
 ) -> PainterInspection:
-    """Texture sets, layers, presets, shelf and node parameters."""
+    """Read sets, layers, shelf items and parameters."""
     try:
         if action == "layer_stack":
             return await painter(
@@ -619,13 +618,13 @@ async def export_textures(
 
 @mcp.tool(annotations=WRITES)
 async def capture(
-    texture_set: Annotated[TextureSetName, Field(description="Texture set name.")],
+    texture_set: Annotated[TextureSetName, Field(description="Source set.")],
     directory: NewDirectory,
-    kind: Annotated[Literal["channel", "viewport"], Field(description="Capture kind.")],
-    channel: Annotated[str | None, Field(description="Channel name for kind=channel.")] = None,
+    kind: Annotated[Literal["channel", "viewport"], Field(description="Source.")],
+    channel: Annotated[str | None, Field(description="For channel PNG.")] = None,
     lease_id: LeaseId = None,
 ) -> PainterCaptureResult:
-    """Write a channel PNG or viewport PNG into a new workspace directory."""
+    """Save a PNG of a Painter channel or viewport."""
     try:
         return await painter("capture", {
             "texture_set": texture_set, "directory": directory, "kind": kind,
