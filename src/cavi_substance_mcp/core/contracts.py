@@ -214,16 +214,23 @@ class PainterBakeResult(VariantResult):
     mesh_maps: Record | None = None
 
 
-class PainterBakeStatus(Result):
-    busy: bool
-    running: bool
-    reconciled: bool
-    texture_sets: list[str]
-    maps: dict[str, list[str]]
+class PainterBakeStatus(VariantResult):
+    shapes = (
+        ("busy", "running", "reconciled", "texture_sets", "maps"),
+        ("connected",),
+    )
+    nullable_shape_fields = frozenset({"status", "progress", "seconds_since_start"})
+    busy: bool | None = None
+    running: bool | None = None
+    reconciled: bool | None = None
+    texture_sets: list[str] | None = None
+    maps: dict[str, list[str]] | None = None
     status: str | None = None
     progress: Any = None
     seconds_since_start: Number | None = None
     mesh_maps: Record | None = None
+    connected: bool | None = None
+    reason: str | None = None
 
 
 class PackedOutput(Result):

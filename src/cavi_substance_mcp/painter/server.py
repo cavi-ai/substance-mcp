@@ -86,7 +86,8 @@ async def wait_until_ready(timeout_seconds, interval=0.5):
         result = await anyio.to_thread.run_sync(
             client.readiness, deadline, start, abandon_on_cancel=True
         )
-        if result["ready"] or time.monotonic() + interval >= deadline:
+        unreachable = result.pop("unreachable", False)
+        if result["ready"] or unreachable or time.monotonic() + interval >= deadline:
             return result
         await anyio.sleep(interval)
 
@@ -639,7 +640,12 @@ async def capture(
 @mcp.tool(annotations=READ_ONLY)
 async def bake_status() -> PainterBakeStatus:
     """Poll a running bake until Painter is idle."""
-    return await painter("bake_status")
+    try:
+        return await painter("bake_status")
+    except PainterBusy as exc:
+        return {"connected": True, "busy": True, "reason": str(exc)}
+    except (ConnectionError, TimeoutError) as exc:
+        return {"connected": False, "reason": str(exc)}
 
 
 @mcp.tool(annotations=READ_ONLY)

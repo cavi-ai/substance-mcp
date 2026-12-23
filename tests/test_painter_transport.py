@@ -223,9 +223,13 @@ class ReadinessTests(unittest.TestCase):
     def test_unreachable_painter_reports_connection_as_the_wait(self):
         port, close = raw_server(lambda connection: None)
         close()
-        result = wait_ready(port, None, 0.3, 0.05)
+        started = time.monotonic()
+        result = wait_ready(port, None, 5, 0.05)
+        self.assertLess(time.monotonic() - started, 1)
         self.assertFalse(result["ready"])
+        self.assertFalse(result["connected"])
         self.assertEqual(result["waiting_on"], ["connection"])
+        self.assertNotIn("unreachable", result)
 
 
 if __name__ == "__main__":

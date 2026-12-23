@@ -268,7 +268,9 @@ class PainterClient:
         remaining = deadline - time.monotonic()
         try:
             return self.call("status", timeout=max(0.5, min(10.0, remaining)))
-        except (PainterTimeout, PainterUnavailable) as exc:
+        except PainterUnavailable as exc:
+            return {"connected": False, "reason": str(exc), "unreachable": True}
+        except PainterTimeout as exc:
             return {"connected": False, "reason": str(exc)}
         except PainterHTTPError as exc:
             # Painter's scripting server answers 5xx while it is starting or busy.
