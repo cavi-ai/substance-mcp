@@ -148,11 +148,13 @@ READY = {"connected": True, "open": True, "busy": False, "edition_state": True,
 
 
 def scripted(*replies):
-    """Serve one ok-wrapped result or int HTTP status per request, repeating the last."""
+    """Serve a result, HTTP error, or dropped connection per request, repeating the last."""
     queue = list(replies)
 
     def respond(connection):
         reply = queue.pop(0) if len(queue) > 1 else queue[0]
+        if reply is None:
+            return
         if isinstance(reply, int):
             connection.sendall(
                 f"HTTP/1.1 {reply} Error\r\nContent-Length: 0\r\n\r\n".encode()
@@ -174,6 +176,10 @@ class WaitReadyTransportTests(unittest.TestCase):
 
     def test_http_5xx_while_painter_starts_is_not_ready_yet(self):
         result = wait_ready(self.serve(503, 500, READY), None, 5, 0.01)
+        self.assertTrue(result["ready"])
+
+    def test_dropped_status_connection_is_retried(self):
+        result = wait_ready(self.serve(None, READY), None, 5, 0.01)
         self.assertTrue(result["ready"])
 
     def test_persistent_5xx_times_out_as_not_ready(self):

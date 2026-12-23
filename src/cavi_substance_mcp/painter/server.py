@@ -30,7 +30,7 @@ from ..core.contracts import (
     PainterWaitReady,
     TextureExport,
 )
-from .client import PainterBusy, PainterClient
+from .client import STATUS_QUEUE_SECONDS, PainterBusy, PainterClient
 from .targets import expand
 
 mcp = Server(
@@ -60,7 +60,7 @@ Finite = TypeAliasType("Finite", Annotated[float, Field(strict=True, allow_inf_n
 TextureSetName = Annotated[str, Field(min_length=1, max_length=128)]
 
 
-async def painter(operation, params=None, *, lease_id=None):
+async def painter(operation, params=None, *, lease_id=None, **call_options):
     """Run one blocking Painter call in a worker thread; the client serializes the calls.
 
     A cancelled request stops waiting at once. A call already sent still finishes inside
@@ -69,7 +69,9 @@ async def painter(operation, params=None, *, lease_id=None):
     cancelled = threading.Event()
 
     def run():
-        return PainterClient().call(operation, params, lease_id=lease_id, cancelled=cancelled)
+        return PainterClient().call(
+            operation, params, lease_id=lease_id, cancelled=cancelled, **call_options
+        )
 
     try:
         return await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
@@ -641,7 +643,7 @@ async def capture(
 async def bake_status() -> PainterBakeStatus:
     """Poll a running bake until Painter is idle."""
     try:
-        return await painter("bake_status")
+        return await painter("bake_status", queue_timeout=STATUS_QUEUE_SECONDS)
     except PainterBusy as exc:
         return {"connected": True, "busy": True, "reason": str(exc)}
     except (ConnectionError, TimeoutError) as exc:
