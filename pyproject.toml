@@ -26,7 +26,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
-    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.15",
@@ -83,3 +82,17 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# These files are exec'd into one namespace: Painter concatenates the siblings
+# into the remote payload, and Sampler loads them into operations.py globals.
+"src/cavi_substance_mcp/painter/operations.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_bake.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_export.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_layers.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_project.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_export.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_inspect.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_jobs.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_layers.py" = ["F821"]

@@ -1486,5 +1486,72 @@
    "simulated"
   ],
   "error": "Input must"
+ },
+ {
+  "id": "material-info-success",
+  "tool": "material_info",
+  "arguments": {
+   "path": "single.sbsar"
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "equals": {
+   "/graphs/0/url": "pkg://single"
+  }
+ },
+ {
+  "id": "material-info-missing-path",
+  "tool": "material_info",
+  "arguments": {},
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "graph-inspect-success",
+  "tool": "graph_inspect",
+  "arguments": {
+   "path": "source.sbs"
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "equals": {
+   "/simulated": true
+  },
+  "required": [
+   "/graphs"
+  ]
+ },
+ {
+  "id": "graph-inspect-missing-path",
+  "tool": "graph_inspect",
+  "arguments": {},
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "graph-catalog-tool-success",
+  "tool": "graph_catalog",
+  "arguments": {
+   "query": "UNI"
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "equals": {
+   "/definitions/0": "sbs::compositing::uniform"
+  }
  }
 ]

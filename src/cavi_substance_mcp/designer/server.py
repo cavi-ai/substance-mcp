@@ -48,6 +48,15 @@ async def designer_status() -> DesignerStatus:
     return await operations.status()
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def material_info(
+    path: Annotated[str, Field(description="Workspace .sbsar path.")],
+    timeout_seconds: Annotated[Timeout, Field(description="Timeout (s).")] = 600,
+) -> DesignerMaterial:
+    """List graphs in a cooked .sbsar without writing."""
+    return await operations.info(path, timeout_seconds)
+
+
 @mcp.tool(annotations=WRITES)
 async def material(
     action: Annotated[
@@ -180,6 +189,31 @@ GRAPH_PARAMS = {
 GRAPH_DEFAULTS = {"query": "", "offset": 0, "limit": 100}
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def graph_inspect(
+    path: Annotated[str, Field(description="Workspace .sbs path.")],
+    timeout_seconds: Annotated[
+        StrictInt, Field(ge=1, le=600, description="Timeout (s).")
+    ] = 300,
+) -> DesignerGraphResult:
+    """Inspect a saved SBS graph without writing."""
+    return await graph_query("inspect", path, "", 0, 100, timeout_seconds)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def graph_catalog(
+    path: Annotated[str | None, Field(description="Optional workspace .sbs path.")] = None,
+    query: Annotated[str, Field(max_length=128, description="Node ID search text.")] = "",
+    offset: Annotated[StrictInt, Field(ge=0, description="First result index.")] = 0,
+    limit: Annotated[StrictInt, Field(ge=1, le=500, description="Maximum results.")] = 100,
+    timeout_seconds: Annotated[
+        StrictInt, Field(ge=1, le=600, description="Timeout (s).")
+    ] = 300,
+) -> DesignerGraphResult:
+    """Search Designer node definitions without writing."""
+    return await graph_query("catalog", path, query, offset, limit, timeout_seconds)
+
+
 @mcp.tool(annotations=WRITES)
 async def graph(
     action: Annotated[
@@ -187,7 +221,7 @@ async def graph(
     ],
     directory: Annotated[
         str | None,
-        Field(description="New output directory; inspect/catalog: omit to write nothing."),
+        Field(description="New directory; omit for inspect/catalog."),
     ] = None,
     path: Annotated[str | None, Field(description="Workspace .sbs for edit/inspect.")] = None,
     recipe: Annotated[
@@ -200,8 +234,7 @@ async def graph(
         StrictInt, Field(ge=1, le=600, description="Timeout (s).")
     ] = 300,
 ) -> DesignerGraphResult:
-    """Author SBS graphs in a dedicated native batch. Edits copy the source and preserve
-    unspecified settings. Refuses running Designer; cook/render the saved package with material."""
+    """Author SBS graphs. Idle Designer uses batch; running Designer uses the live plugin."""
     arguments = {key: value for key, value in locals().items()
                  if key not in ("action", "timeout_seconds")}
     checked(action, arguments, GRAPH_PARAMS, GRAPH_DEFAULTS)
@@ -212,6 +245,12 @@ async def graph(
 
 
 def main():
+    import sys
+
+    if len(sys.argv) > 1:
+        from .cli import main as cli_main
+
+        raise SystemExit(cli_main())
     mcp.run(transport="stdio")
 
 

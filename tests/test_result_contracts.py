@@ -149,6 +149,12 @@ class ResultContractTests(unittest.IsolatedAsyncioTestCase):
             PainterStatus.model_validate({"connected": "yes"})
         with self.assertRaises(ValueError):
             SamplerStatus.model_validate({"available": True})
+        unknown = {
+            "available": True, "executable": None, "source": "path", "version": None,
+            "scripts_dir": "/tmp", "scripts_dir_exists": False, "running": None,
+            "workspace": "/tmp", "workspace_exists": False,
+        }
+        self.assertIsNone(SamplerStatus.model_validate(unknown).running)
 
     def test_bake_maps_are_named_workspace_paths(self):
         from cavi_substance_mcp.core.contracts import BakeResult

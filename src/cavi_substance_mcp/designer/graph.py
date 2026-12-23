@@ -5,12 +5,13 @@ import tempfile
 import time
 from pathlib import Path
 
+import anyio.to_thread
 from cavi_mcp_core import apps, proc
 
 from .. import receipts
 from ..core import host_script, workspace
 from ..core.lock import FileLock
-from . import runner
+from . import bridge, runner
 from .graph_models import GraphRecipe
 
 IN_APP = "cavi_substance_mcp.designer.graph_native"
@@ -99,10 +100,20 @@ async def _native(app, folder, request, timeout_seconds):
     return reply.get('result')
 
 
-def _idle(app):
-    if apps.running(app) is not False:
-        raise RuntimeError('Designer is running or its state is unknown; nothing launched. '
-                           'Save and close that instance before batch authoring.')
+def _refuse_running():
+    raise RuntimeError(
+        'Designer is running or its state is unknown; nothing launched. '
+        'Install the live plugin with `cavi-substance-designer-mcp plugin install` '
+        'and restart Designer, or save and close that instance before batch authoring.')
+
+
+async def _dispatch(app, folder, request, timeout_seconds):
+    running = apps.running(app)
+    if running is False:
+        return await _native(app, folder, request, timeout_seconds)
+    if await anyio.to_thread.run_sync(bridge.available):
+        return await anyio.to_thread.run_sync(bridge.call, request, timeout_seconds)
+    _refuse_running()
 
 
 def _request(action, source=None, output=None, query='', offset=0, limit=100):
@@ -126,8 +137,7 @@ async def query(action, path=None, query='', offset=0, limit=100, timeout_second
 
     async def run(request):
         with AppLock(root), tempfile.TemporaryDirectory(prefix='cavi-designer-') as temp:
-            _idle(app)
-            return await _native(app, Path(temp), request, timeout_seconds)
+            return await _dispatch(app, Path(temp), request, timeout_seconds)
 
     if source is not None:
         digest = receipts.sha256_file(source)
@@ -168,32 +178,30 @@ async def invoke(action, directory, path=None, recipe=None, query='', offset=0, 
     dependencies = libraries(data['operations'], root)
     app = executable()
     started = time.monotonic()
-    with AppLock(root):
-        _idle(app)
-        with workspace.new_output_directory(root, directory) as folder:
-            output = folder / 'material.sbs'
-            value = await _native(app, folder, {
-                'action': action, 'recipe': data, 'path': str(source) if source else None,
-                'output': str(output), 'libraries': dependencies, 'query': query,
-                'offset': offset, 'limit': limit,
-            }, timeout_seconds)
-            if source and receipts.sha256_file(source) != source_hash:
-                raise RuntimeError('Source package changed during authoring; inspect the source')
-            report = folder / 'graph.json'
-            report.write_text(json.dumps(value, allow_nan=False, indent=2), encoding='utf-8')
-            files = [report]
-            if action in ('create', 'edit'):
-                if not output.is_file() or output.stat().st_size == 0:
-                    raise RuntimeError('Designer did not save the authored SBS package')
-                files.append(output)
-            all_sources = {**dependencies, **({path: str(source)} if source else {})}
-            manifest = receipts.write_manifest(
-                folder, 'designer', 'graph_' + action, root,
-                inputs=[Path(p) for p in all_sources.values() if Path(p).is_relative_to(root)],
-                external=[receipts.app_resource(name, Path(p))
-                          for name, p in all_sources.items() if not Path(p).is_relative_to(root)],
-                outputs=files, parameters={'recipe': data}, seconds=time.monotonic()-started)
-            return {**value, 'action': action, 'directory': workspace.rel(root, folder),
-                    'package': workspace.rel(root, output) if output in files else None,
-                    'manifest': workspace.rel(root, manifest),
-                    'report': workspace.rel(root, report)}
+    with AppLock(root), workspace.new_output_directory(root, directory) as folder:
+        output = folder / 'material.sbs'
+        value = await _dispatch(app, folder, {
+            'action': action, 'recipe': data, 'path': str(source) if source else None,
+            'output': str(output), 'libraries': dependencies, 'query': query,
+            'offset': offset, 'limit': limit,
+        }, timeout_seconds)
+        if source and receipts.sha256_file(source) != source_hash:
+            raise RuntimeError('Source package changed during authoring; inspect the source')
+        report = folder / 'graph.json'
+        report.write_text(json.dumps(value, allow_nan=False, indent=2), encoding='utf-8')
+        files = [report]
+        if action in ('create', 'edit'):
+            if not output.is_file() or output.stat().st_size == 0:
+                raise RuntimeError('Designer did not save the authored SBS package')
+            files.append(output)
+        all_sources = {**dependencies, **({path: str(source)} if source else {})}
+        manifest = receipts.write_manifest(
+            folder, 'designer', 'graph_' + action, root,
+            inputs=[Path(p) for p in all_sources.values() if Path(p).is_relative_to(root)],
+            external=[receipts.app_resource(name, Path(p))
+                      for name, p in all_sources.items() if not Path(p).is_relative_to(root)],
+            outputs=files, parameters={'recipe': data}, seconds=time.monotonic()-started)
+        return {**value, 'action': action, 'directory': workspace.rel(root, folder),
+                'package': workspace.rel(root, output) if output in files else None,
+                'manifest': workspace.rel(root, manifest),
+                'report': workspace.rel(root, report)}

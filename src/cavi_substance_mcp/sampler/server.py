@@ -18,6 +18,7 @@ from ..core.actions import action_schema, checked
 from ..core.contracts import (
     SamplerAssetResult,
     SamplerBuildResult,
+    SamplerCaptureResult,
     SamplerExportResult,
     SamplerInspection,
     SamplerLayerResult,
@@ -136,7 +137,7 @@ async def sampler_inspect(
     project: Annotated[str, Field(description='.ssa path')] = None,
     asset: Annotated[AssetName, Field(description='Asset name')] = None,
     query: Annotated[Query, Field(description='Search')] = "",
-    timeout_seconds: Annotated[Timeout, Field(description='Timeout')] = 600,
+    timeout_seconds: Annotated[Timeout, Field(description='Timeout')] = 120,
 ) -> SamplerInspection:
     """Inspect projects, assets and resource lists."""
     accepted = checked(action, {"project": project, "asset": asset, "query": query},
@@ -144,7 +145,12 @@ async def sampler_inspect(
     arguments = {key: value for key, value in accepted.items() if value}
     operation = {"project": "inspect_project", "asset": "inspect_asset",
                  "catalog": "catalog"}[action]
-    return await launch.invoke(operation, arguments, timeout_seconds)
+    try:
+        return await launch.invoke(operation, arguments, timeout_seconds)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"Sampler inspect exceeded {timeout_seconds:g} s; quit Sampler and retry"
+        ) from exc
 
 
 @mcp.tool(annotations=WRITES)
@@ -386,6 +392,23 @@ async def sampler_export(
         "format": format, "preset": preset, "channels": channels, "resolution": resolution,
         "material_type": material_type, "subfolder": subfolder, "wait_seconds": wait_seconds,
         "dry_run": dry_run,
+    }, timeout_seconds)
+
+
+@mcp.tool(annotations=WRITES)
+async def sampler_capture(
+    project: ProjectPath,
+    directory: NewDirectory,
+    asset: Annotated[AssetName | None, Field(description='Asset name')] = None,
+    image_size: Annotated[
+        list[StrictInt] | None, Field(min_length=2, max_length=2, description='Width, height')
+    ] = None,
+    timeout_seconds: Annotated[Timeout, Field(description='Timeout')] = 600,
+) -> SamplerCaptureResult:
+    """Render the asset 3D view into a new directory."""
+    return await launch.invoke("capture", {
+        "project": project, "directory": directory, "asset": asset,
+        "image_size": image_size or [512, 512],
     }, timeout_seconds)
 
 

@@ -541,6 +541,10 @@ def module():
     def clear_render_cache():
         pass
 
+    def render_scene(material, path, image_size, mesh=None, environment=None,
+                     env_rotation=0.0, texture_tiling=None):
+        Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fake-viewport")
+
     class MaterialExportFormat:
         sbsar = "sbsar"
         sbs = "sbs"
@@ -608,6 +612,7 @@ def module():
         "wait_for_computation": wait_for_computation,
         "run_in_main_thread": run_in_main_thread,
         "clear_render_cache": clear_render_cache,
+        "render_scene": render_scene,
         "ImageImportOption": ImageImportOption,
         "BlendMode": BlendMode,
         "MaterialExportFormat": MaterialExportFormat,

@@ -186,5 +186,14 @@ class ProjectionSymmetryContractTests(unittest.IsolatedAsyncioTestCase):
             call.assert_not_called()
 
 
+class InspectDisconnectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inspect_matches_status_when_painter_is_unreachable(self):
+        with patch.object(PainterClient, "call", side_effect=ConnectionError("refused")):
+            status = await server.painter_status()
+            inspected = await server.inspect(action="texture_sets")
+        self.assertEqual(status, {"connected": False, "reason": "refused"})
+        self.assertEqual(inspected, {"connected": False, "reason": "refused"})
+
+
 if __name__ == "__main__":
     unittest.main()

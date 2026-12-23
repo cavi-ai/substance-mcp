@@ -3,7 +3,7 @@
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
 
@@ -187,6 +187,7 @@ class NativePropertyTests(unittest.TestCase):
         package = SimpleNamespace(graph=graph, getChildrenResources=lambda recursive: [graph])
         manager = SimpleNamespace(
             newUserPackage=lambda: package, loadUserPackage=lambda *args: package,
+            getUserPackageFromFilePath=lambda path: None,
             savePackageAs=lambda *args: None, unloadUserPackage=lambda *args: None)
         sd = SimpleNamespace(getContext=lambda: SimpleNamespace(getSDApplication=lambda:
             SimpleNamespace(getPackageMgr=lambda: manager)))
@@ -206,6 +207,31 @@ class NativePropertyTests(unittest.TestCase):
             native.run({'action': action, 'recipe': recipe, 'output': 'new.sbs',
                         'path': 'existing.sbs' if action == 'edit' else None, 'libraries': {}})
         return graph
+
+    def test_rejected_multigraph_edit_unloads_only_its_source_package(self):
+        source = SimpleNamespace(getChildrenResources=lambda recursive: [Graph(), Graph()])
+        manager = Mock()
+        manager.getUserPackageFromFilePath.return_value = None
+        manager.loadUserPackage.return_value = source
+        sd = SimpleNamespace(getContext=lambda: SimpleNamespace(getSDApplication=lambda:
+            SimpleNamespace(getPackageMgr=lambda: manager)))
+        request = {'action': 'edit', 'recipe': {}, 'path': 'existing.sbs'}
+        with patch.dict(sys.modules, {'sd': sd, 'sd.api.sbs.sdsbscompgraph':
+                                     SimpleNamespace(SDSBSCompGraph=Graph)}), \
+                self.assertRaisesRegex(ValueError, 'Choose the graph identifier'):
+            native.run(request)
+        manager.unloadUserPackage.assert_called_once_with(source)
+        manager.savePackageAs.assert_not_called()
+
+    def test_open_source_package_is_left_in_designer(self):
+        manager = Mock()
+        sd = SimpleNamespace(getContext=lambda: SimpleNamespace(getSDApplication=lambda:
+            SimpleNamespace(getPackageMgr=lambda: manager)))
+        with patch.dict(sys.modules, {'sd': sd}), \
+                self.assertRaisesRegex(RuntimeError, 'Close the source package'):
+            native.run({'action': 'edit', 'recipe': {}, 'path': 'already-open.sbs'})
+        manager.loadUserPackage.assert_not_called()
+        manager.unloadUserPackage.assert_not_called()
 
     def test_create_preserves_working_size_without_freezing_cooked_resolution(self):
         graph = self.run_graph('create', {})

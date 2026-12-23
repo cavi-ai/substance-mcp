@@ -966,9 +966,11 @@ class PainterSimulator:
                 self.sources[channel] = source
                 return source
 
-            def get_source(self, channel):
+            def get_source(self, channel=None):
                 if self.material is not None:
                     raise RuntimeError("Fill is in material mode")
+                if channel is None:
+                    raise RuntimeError("Split fill requires a channel")
                 source = self.sources[channel]
                 return source if isinstance(source, Bitmap) else UniformColor(source)
 

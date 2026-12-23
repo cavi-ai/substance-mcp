@@ -51,7 +51,7 @@ Every server must score at least 95. Protocol, catalog, error-honesty, reliabili
 coverage each require 100. Parameterless tools reject unexpected arguments, making their
 invalid-input behavior measurable. Latency is excluded from these floors because CI
 hosts vary. Catalog byte and token ceilings apply in both evaluation modes, including
-Sampler's 14,000-byte ceiling. Parameter descriptions and typed validation remain present.
+Sampler's 15,334-byte ceiling. Parameter descriptions and typed validation remain present.
 
 ### Installed-application evaluation
 

@@ -1,6 +1,6 @@
 # Painter tools
 
-`cavi-substance-mcp` publishes nine tools. Mutations need `lease_id` from a
+`cavi-substance-mcp` publishes Painter tools. Mutations need `lease_id` from a
 `session_control` claim; see [Shared application ownership](session-ownership.md).
 
 | Tool | Actions | Parameters |
@@ -8,12 +8,15 @@
 | `painter_status` | — | none; returns `connected`, `open`, `file`, `needs_saving`, `busy`, `edition_state`, `baking`, `mesh_reload`, `workspace`, `workspace_exists` |
 | `session_control` | `inspect`, `claim`, `renew`, `release`, `break` | `owner`, `expected_project`, `lease_id`, `ttl_seconds` (30–3600, default 600) |
 | `project` | `open`, `create`, `close`, `save`, `save_copy`, `save_as`, `save_template`, `export_mesh`, `update_resources`, `display`, `wait_ready`, `reload_mesh` | `path` (open), `mesh_path` (create, reload_mesh), `normal_map_format`, `default_texture_resolution`, `source_precision` (`16` or explicit `template`), `udim`, `template` (workspace `.spt`), `tangent_space_per_fragment` (create), `preserve_strokes` (reload_mesh, default true), `expected_file`, `discard_unsaved` (close), `directory` (save_copy, save_as, save_template, export_mesh), `mesh_format` (export_mesh), `display`, `timeout_seconds` (wait_ready), `lease_id` |
-| `inspect` | `texture_sets`, `layer_stack`, `export_presets`, `shelf`, `bake_settings` | `texture_set` (layer_stack; bake_settings filter), `query`, `usage`, `limit` (shelf) |
+| `inspect` | `texture_sets`, `layer_stack`, `export_presets`, `shelf`, `bake_settings`, `parameters` | `texture_set` (layer_stack; bake_settings filter; parameters), `query`, `usage`, `limit` (shelf), `uid` (parameters) |
+| `capture` | `channel`, `viewport` | `texture_set`, new `directory`, `kind`, `channel` (channel capture), `lease_id` |
+| `bake_status` | — | none; poll a running bake |
+| `project_wait_ready` | — | `timeout_seconds` (default 60) |
 | `layer_edit` | `fill`, `texture_fill`, `paint`, `group`, `fill_mask`, `smart_material`, `smart_mask`, `generator`, `sbsar_fill`, `sbsar_update`, `set_properties`, `delete`, `levels`, `filter`, `anchor_point`, `color_selection`, `compare_mask`, `projection` | `texture_set`, `name`, `uid`, `parent_uid`, `above_uid`, `base_color`, `base_color_texture`, `roughness`, `metallic`, `values`, `mask`, `resource`, `sbsar`, `source_manifest`, `expected_sha256`, `parameters`, `blend_mode`, `opacity`, `channel`, `visible`, `confirm_name`, `projection`, `symmetry`, `lease_id` |
 | `brush` | `prepare`, `stroke`, `settings` | `texture_set`, `uid`, `directory`, `context_token`, `points`, `uv` (stroke), `settings`, `preset`, `channel_values`, `enabled_channels`, `mode`, `target`, `lease_id` |
 | `texture_set_settings` | — | `texture_set`, `channel_formats`, `resolution`, `mesh_maps`, `lease_id` |
 | `export_textures` | — | `directory`, `preset` or `maps`, `source_manifest` + `source_file` (optional provenance), `resolution`, `file_format`, `bit_depth`, `texture_sets`, `udim_tiles`, `padding`, `dilation_distance`, `dry_run` (default true), `lease_id` |
-| `bake` | `start`, `status` | `texture_sets`, `maps`, `high_poly_meshes`, `resolution`, `antialiasing`, `max_frontal`, `max_rear`, `use_cage`, `cage_mesh`, `match`, `low_poly_suffix`, `high_poly_suffix`, `lease_id` |
+| `bake` | `start`, `status`, `cancel` | `texture_sets`, `maps`, `high_poly_meshes`, `resolution`, `antialiasing`, `max_frontal`, `max_rear`, `use_cage`, `cage_mesh`, `match`, `low_poly_suffix`, `high_poly_suffix`, `lease_id` (`cancel` and `start`) |
 
 ## Projects
 
@@ -31,6 +34,9 @@
 
 - `texture_sets` includes resolution, UV tiles and channel formats. `layer_stack` walks groups (depth ≤ 8, ≤ 512 nodes, `truncated` flags the cut) with masks, effects, visibility, per-channel blend mode and opacity, every channel source, and the projection mode of each fill.
 - `shelf` searches resources (≤ 100) optionally filtered by `smart_material`, `smart_mask`, `material`, `generator`, `texture`, `environment`, `brush`; unfiltered results also label `filter` and `color_lut` resources. `bake_settings` lists per-set baking parameters and baked mesh maps.
+- `parameters` reads the current values of a generator, filter or Substance fill at `uid`. `inspect` returns `{connected: false, reason}` when Painter is unreachable.
+- `capture` writes a channel PNG (`kind=channel`) or the viewport and window PNGs (`kind=viewport`) into a new directory. Channel capture uses Painter export; viewport capture uses the native macOS window grab.
+- `inspect` and `capture` return `{connected: true, busy: true, reason}` if their request times out in the queue before it is sent.
 
 ## Layers
 
@@ -67,7 +73,7 @@ A failure restores the previous projection. When the request included symmetry a
 
 ## Baking
 
-- `bake start` configures the selected sets (default all), disables the others, starts `bake_selected_textures_async` and returns. Poll `bake status` until `busy=false`; `status` is `Success`, `Cancel` or `Fail`. High-poly and cage meshes are workspace files passed as file URLs. Other edits are refused while baking.
+- `bake start` configures the selected sets (default all), disables the others, starts `bake_selected_textures_async` and returns. Poll `bake status` or `bake_status` until `busy=false`; `status` is `Success`, `Cancel` or `Fail`. `bake cancel` requests a stop. High-poly and cage meshes are workspace files passed as file URLs. Other edits are refused while baking. `project_wait_ready` is the dedicated wait for an editable project.
 
 ## Timeouts
 

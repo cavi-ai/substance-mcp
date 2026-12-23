@@ -39,19 +39,28 @@ TIMEOUT = 90  # seconds per MCP request or subprocess; first start-up imports nu
 
 # console script -> tool count
 SERVERS = {
-    "cavi-substance-mcp": 9,
-    "cavi-substance-designer-mcp": 4,
-    "cavi-substance-sampler-mcp": 8,
+    "cavi-substance-mcp": 12,
+    "cavi-substance-designer-mcp": 7,
+    "cavi-substance-sampler-mcp": 9,
 }
 RECEIPTS_SCRIPT = "cavi-substance-receipts"
 # The files that run inside Painter and Sampler are loaded from the installed package, and
 # receipts_cli.py is the entry point of RECEIPTS_SCRIPT.
 REQUIRED_IN_WHEEL = (
     "cavi_substance_mcp/painter/operations.py",
+    "cavi_substance_mcp/painter/operations_project.py",
+    "cavi_substance_mcp/painter/operations_export.py",
+    "cavi_substance_mcp/painter/operations_layers.py",
+    "cavi_substance_mcp/painter/operations_bake.py",
     "cavi_substance_mcp/painter/native_brush.py",
     "cavi_substance_mcp/designer/graph_native.py",
+    "cavi_substance_mcp/designer/plugin.py",
     "cavi_substance_mcp/core/workspace.py",
     "cavi_substance_mcp/sampler/operations.py",
+    "cavi_substance_mcp/sampler/operations_inspect.py",
+    "cavi_substance_mcp/sampler/operations_layers.py",
+    "cavi_substance_mcp/sampler/operations_export.py",
+    "cavi_substance_mcp/sampler/operations_jobs.py",
     "cavi_substance_mcp/receipts_cli.py",
 )
 FORBIDDEN_IN_WHEEL = ("tests/", "evals/")

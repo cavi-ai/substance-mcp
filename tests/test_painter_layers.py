@@ -140,5 +140,32 @@ class DeleteTests(Fixture):
         self.assertNotIn(foreign.uid(), self.created_uids())
 
 
+class ParameterInspectTests(Fixture):
+    def test_sbsar_fill_parameters_are_readable(self):
+        fill = self.edit("sbsar_fill", name="Rock", sbsar="material.sbsar",
+                         parameters={"wear": 0.25})
+        result = self.client.call("parameters", {"texture_set": "Body", "uid": fill["uid"]})
+        names = {row["name"]: row["value"] for row in result["parameters"]}
+        self.assertEqual(result["uid"], fill["uid"])
+        self.assertEqual(names["wear"], 0.25)
+
+    def test_generator_parameters_are_readable(self):
+        fill = self.client.call("create_fill_layer", {"texture_set": "Body", "name": "Base",
+                                                      "base_color": [0.5, 0.5, 0.5]})
+        self.edit("generator", uid=fill["uid"], resource="Metal Edge Wear",
+                  parameters={"wear": 0.4})
+        stack = self.client.call("layer_stack", {"texture_set": "Body"})
+        effect = stack["layers"][0]["mask"]["effects"][0]
+        result = self.client.call("parameters", {"texture_set": "Body", "uid": effect["uid"]})
+        names = {row["name"]: row["value"] for row in result["parameters"]}
+        self.assertEqual(names["wear"], 0.4)
+
+    def test_plain_fill_has_no_parameters(self):
+        fill = self.client.call("create_fill_layer", {"texture_set": "Body", "name": "Base",
+                                                      "base_color": [0.5, 0.5, 0.5]})
+        with self.assertRaisesRegex(RuntimeError, "generator, filter or Substance fill"):
+            self.client.call("parameters", {"texture_set": "Body", "uid": fill["uid"]})
+
+
 if __name__ == "__main__":
     unittest.main()

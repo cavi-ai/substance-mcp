@@ -443,6 +443,38 @@ class Job(StrictModel):
         return self
 
 
+def photo_to_material_job(
+    image: str,
+    directory: str,
+    *,
+    asset: str = "PhotoPBR",
+    project: str = "Photo PBR",
+    import_option: str = "image_to_material_B2M",
+    target: str = "unreal",
+    resolution: int = 2048,
+) -> dict:
+    """A batch job that turns one photo into a material with Sampler Image to Material."""
+    if import_option not in IMPORT_OPTIONS:
+        raise ValueError(f"import_option must be one of: {', '.join(IMPORT_OPTIONS)}")
+    return {
+        "schema": 1,
+        "directory": output_path(directory),
+        "project": {"name": plain_name(project)},
+        "steps": [
+            {"action": "create_asset", "name": plain_name(asset), "empty": True},
+            {"action": "import_images", "asset": plain_name(asset),
+             "images": [relative_path(image)], "position": 0,
+             "import_option": import_option},
+            {"action": "insert_filter", "asset": plain_name(asset),
+             "filter": "Tiling", "position": 1},
+            {"action": "set_parameters", "asset": plain_name(asset),
+             "layer": "Tiling", "parameters": {"Threshold": 0.1}},
+            {"action": "export", "asset": plain_name(asset), "target": target,
+             "resolution": resolution},
+        ],
+    }
+
+
 def load_job(path) -> Job:
     try:
         data = receipts.read_json(path)

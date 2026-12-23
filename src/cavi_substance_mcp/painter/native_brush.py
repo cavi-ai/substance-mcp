@@ -507,6 +507,30 @@ def _fingerprint(window, viewer, combo, stack, layerstack, qt):
     }
 
 
+def capture_view(directory):
+    """Write viewport.png and painter.png from the current Painter window."""
+    qt = _qt()
+    core, gui, widgets, _ = qt
+    import substance_painter
+    window = substance_painter.ui.get_main_window()
+    native = AppKit(window)
+    native.activate()
+    if not native.active():
+        raise RuntimeError('Painter could not activate its native window')
+    viewer = _widgets(qt, 'TextureViewer')
+    pixmap = window.screen().grabWindow(window.winId())
+    if pixmap.isNull() or not pixmap.save(str(directory / 'painter.png')):
+        raise RuntimeError('Painter native window capture failed')
+    offset = viewer.mapTo(window, core.QPoint(0, 0))
+    dpr = pixmap.devicePixelRatioF()
+    crop = pixmap.copy(int(offset.x()*dpr), int(offset.y()*dpr),
+                       int(viewer.width()*dpr), int(viewer.height()*dpr))
+    if not crop.save(str(directory / 'viewport.png')):
+        raise RuntimeError('Painter viewport capture failed')
+    return {'preview': str(directory / 'viewport.png'),
+            'window_preview': str(directory / 'painter.png')}
+
+
 def run(params, directory, module, layerstack, textureset, project, ui, require_lease):
     action = params.get('action')
     if action not in {'prepare', 'stroke', 'settings'}:

@@ -8,7 +8,7 @@ input to the next.
 | Server | Application | How it drives the application |
 | --- | --- | --- |
 | `cavi-substance-mcp` | Painter | Painter's documented Python remote scripting API, over `127.0.0.1` |
-| `cavi-substance-designer-mcp` | Designer | The headless CLIs `sbscooker`, `sbsrender` and `substance3d_baker` |
+| `cavi-substance-designer-mcp` | Designer | The headless CLIs `sbscooker`, `sbsrender` and `substance3d_baker`; graph authoring uses a batch instance when Designer is idle and the live plugin when Designer is running |
 | `cavi-substance-sampler-mcp` | Sampler | One `--run-script-silent` launch per tool call or batch job |
 
 The same install provides `cavi-substance-receipts`, which verifies the manifests the
@@ -33,9 +33,7 @@ Baking, layer actions beyond `fill`/`texture_fill`, shelf search, mesh reload an
 export maps were checked against Painter's documented Python API and a read-only attribute
 probe, then tested only against the simulator; they have not been run natively.
 
-Designer and Sampler discovery, process checks and process termination are written for
-Windows as well as macOS and Linux (default install paths under `Program Files`,
-`tasklist`, `taskkill`). They have not run on Windows yet; the Windows CI leg is
-experimental until it has run green on a real runner.
+Designer and Sampler discovery, process checks and process termination are supported on
+macOS and Linux. Windows is not a claimed platform until a real Windows run exists.
 
 This documentation is for version {{PRODUCT_VERSION}}, released as `{{RELEASE_TAG}}`.

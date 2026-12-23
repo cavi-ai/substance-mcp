@@ -41,26 +41,31 @@ sdist, installs the wheel into a clean virtual environment and checks every cons
 ## Where changes go
 
 - Painter server: `src/cavi_substance_mcp/painter/`. `server.py` holds the MCP tool schemas,
-  `operations.py` the operations that run inside Painter's Python interpreter, and
-  `client.py` the loopback transport, which sends the source of `operations.py` into
-  Painter. `runtime.py` and `cli.py` hold the launcher and the `runtime` commands.
+  `operations.py` plus `operations_project.py`, `operations_export.py`,
+  `operations_layers.py` and `operations_bake.py` the operations that run inside Painter's
+  Python interpreter, and `client.py` the loopback transport, which sends those sources
+  into Painter. `runtime.py` and `cli.py` hold the launcher and the `runtime` commands.
 - Designer server: `src/cavi_substance_mcp/designer/`. `server.py` holds the tools,
   `operations.py` the workspace-confined operations and `runner.py` the tool lookup and
-  report parsing; subprocesses run through `cavi_mcp_core.proc`.
+  report parsing; subprocesses run through `cavi_mcp_core.proc`. `plugin.py` is the live
+  graph bridge; `cli.py` installs it.
 - Sampler server and batch CLI: `src/cavi_substance_mcp/sampler/`. `server.py` holds the
-  tools, `operations.py` the scripts that run inside Sampler's embedded Python, `launch.py`
-  the host side that starts Sampler and reads the response, `job.py` the batch job model,
-  `batch.py` and `cli.py` the batch runner, and `targets.py` the engine targets.
+  tools, `operations.py` plus `operations_inspect.py`, `operations_layers.py`,
+  `operations_export.py` and `operations_jobs.py` the scripts that run inside Sampler's
+  embedded Python, `launch.py` the host side that starts Sampler and reads the response,
+  `job.py` the batch job model, `batch.py` and `cli.py` the batch runner, and `targets.py`
+  the engine targets.
 - Shared code: `core/` for what every server uses (`workspace.py` holds the workspace
   root and path rules, `discovery.py` how the Adobe executables are found, versioned and
   checked for a running process), `receipts.py` for receipts, `receipts_cli.py` for the
   `cavi-substance-receipts` command that verifies them and `packing.py` for channel
   packing. The server type, failure contract, schema compaction and subprocess runner
   come from [`cavi-mcp-core`](https://github.com/cavi-ai/mcp-core).
-- Code that runs inside an application (`painter/operations.py`, and `receipts.py`,
-  `core/workspace.py`, `sampler/operations.py`, `sampler/names.py` and
-  `sampler/targets.py` inside Sampler) is standard library only and never imports a
-  host-side module. `tests/test_import_closure.py` enforces this.
+- Code that runs inside an application (`painter/operations.py` and its sibling
+  operation files, `receipts.py`, `core/workspace.py`, `sampler/operations.py` and its
+  sibling operation files, `sampler/names.py` and `sampler/targets.py` inside Sampler)
+  is standard library only and never imports a host-side module.
+  `tests/test_import_closure.py` enforces this.
 - `evals/`: `painter_simulator.py` (simulated Painter API), `designer_fake_cli.py`,
   `sampler_fake_cli.py` (fake executables, installed by `launcher.py` as shebang scripts on
   POSIX and `.cmd` wrappers on Windows; tests point discovery at them with
