@@ -11,6 +11,8 @@ uv sync --locked --dev
 npm install
 ```
 
+The pinned Pillow revision builds from source. Install the [Pillow build dependencies](https://pillow.readthedocs.io/en/stable/installation/building-from-source.html) before running `uv sync`.
+
 The servers then run from the checkout as `uv run cavi-substance-mcp`,
 `uv run cavi-substance-designer-mcp` and `uv run cavi-substance-sampler-mcp`. In an MCP
 client, use the absolute paths under `.venv/bin/` (`.venv\Scripts\` on Windows).
@@ -37,6 +39,7 @@ npm run verify:package
 Tests marked native skip unless the application is installed (`CAVI_SAMPLER_NATIVE=1` also
 launches Sampler). Evaluation reports are written under `.tmp/evals/`. `verify:package` builds the wheel and
 sdist, installs the wheel into a clean virtual environment and checks every console script.
+Tagged releases install the wheel with dependencies from PyPI.
 
 ## Where changes go
 

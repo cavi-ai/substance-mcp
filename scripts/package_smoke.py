@@ -291,13 +291,18 @@ def check_sdist_allowlist(sdist: Path) -> None:
     expect(not stray, f"sdist ships repository tooling: {', '.join(stray)}")
 
 
-def install(uv: str, wheel: Path, venv: Path, python: Path, constraints: Path, cwd: Path) -> bool:
-    """Install into a fresh venv, pinning dependencies to uv.lock like `uv sync --locked`."""
+def install(uv: str, wheel: Path, venv: Path, python: Path, constraints: Path, cwd: Path,
+            *, index_only: bool = False) -> bool:
+    """Install the wheel in a fresh environment using the lockfile or public index."""
     run([uv, "venv", "--python", sys.executable, venv], cwd=cwd)
-    run([uv, "export", "--locked", "--no-dev", "--no-emit-project", "--no-hashes", "--quiet",
-         "--output-file", constraints], cwd=ROOT)
-    run([uv, "pip", "install", "--python", python, "--constraint", constraints, "--quiet", wheel],
-        cwd=cwd)
+    command = [uv, "pip", "install", "--python", python, "--quiet"]
+    if index_only:
+        command.extend(["--no-config", "--default-index", "https://pypi.org/simple"])
+    else:
+        run([uv, "export", "--locked", "--no-dev", "--no-emit-project", "--no-hashes", "--quiet",
+             "--output-file", constraints], cwd=ROOT)
+        command.extend(["--constraint", constraints])
+    run([*command, wheel], cwd=cwd)
     return True
 
 
@@ -413,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Check the wheel and sdist already built in this directory instead of building.",
     )
+    parser.add_argument("--index-only", action="store_true",
+                        help="Install the built wheel with dependencies from PyPI.")
     args = parser.parse_args(argv)
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     uv = uv_command()
@@ -445,8 +452,11 @@ def main(argv: list[str] | None = None) -> int:
 
     venv = outside / "venv"
     python = venv_executable(venv, "python")
-    if report.run("install the wheel into a clean venv",
-                  lambda: install(uv, wheel, venv, python, work / "constraints.txt", outside)):
+    if report.run(
+        "install the wheel into a clean venv",
+        lambda: install(uv, wheel, venv, python, work / "constraints.txt", outside,
+                        index_only=args.index_only),
+    ):
         workspace = outside / "workspace"
         workspace.mkdir()
         env = clean_environment(CAVI_SUBSTANCE_WORKSPACE=str(workspace))

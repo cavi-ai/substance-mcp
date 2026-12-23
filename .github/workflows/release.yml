@@ -78,7 +78,15 @@ jobs:
           fi
       # The exact files that will be uploaded, not a second build.
       - name: Smoke test the built distributions
-        run: uv run --locked python scripts/package_smoke.py --dist dist
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          args=(--dist dist)
+          if [ "$REF_TYPE" = "tag" ]; then
+            args+=(--index-only)
+          fi
+          uv run --locked python scripts/package_smoke.py "${args[@]}"
       # A release whose documentation does not build stops before anything is published.
       - name: Build and verify the documentation
         run: |

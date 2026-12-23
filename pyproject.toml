@@ -36,7 +36,7 @@ dependencies = [
     "cavi-mcp-core>=0.1.5,<0.2",
     "mcp>=2.3,<3",
     "numpy>=2.0,<3",
-    "pillow>=13.0,<14",
+    "pillow>=13.1.0.dev0,<14",
     "pypng>=0.20220715.0,<1",
     "pydantic>=2.11,<3",
     "tifffile>=2025.1,<2027",
@@ -56,6 +56,10 @@ cavi-substance-receipts = "cavi_substance_mcp.receipts_cli:main"
 
 [dependency-groups]
 dev = ["ruff>=0.14,<1"]
+
+[tool.uv.sources]
+# Upstream ImageMath fix, pending the first patched Pillow release on PyPI.
+pillow = { git = "https://github.com/python-pillow/Pillow.git", rev = "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08" }
 
 # The version comes from the git tag: vX.Y.Z builds X.Y.Z, later commits X.Y.(Z+1).devN+g<sha>.
 [tool.hatch.version]

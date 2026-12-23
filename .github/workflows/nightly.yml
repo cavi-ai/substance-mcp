@@ -64,11 +64,10 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.15"
-      # The hashed export is the exact set `uv sync --locked` installs, so pip-audit checks
-      # those versions and does not resolve anything itself (--disable-pip).
+      # Audit the installed locked versions, including source-based dependencies.
       - name: Audit the locked requirements
         run: |
           set -euo pipefail
-          uv export --locked --no-emit-project --quiet --output-file "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit@2.10.1 --disable-pip --strict --progress-spinner off \
-            --requirement "$RUNNER_TEMP/requirements.txt"
+          uv sync --locked --no-install-project
+          uvx pip-audit@2.10.1 --strict --vulnerability-service osv --progress-spinner off \
+            --path .venv/lib/python3.15/site-packages
