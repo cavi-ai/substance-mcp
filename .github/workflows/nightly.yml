@@ -33,6 +33,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.15"
+      - uses: ./.github/actions/pillow-build-deps
       # Upgrade a scratch worktree, never the checkout, so the committed uv.lock is untouched.
       # A worktree keeps the git tags the package version is built from.
       - name: Resolve the newest permitted versions in a scratch copy
@@ -64,6 +65,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.15"
+      - uses: ./.github/actions/pillow-build-deps
       # Audit the installed locked versions, including source-based dependencies.
       - name: Audit the locked requirements
         run: |

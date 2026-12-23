@@ -61,6 +61,7 @@ jobs:
           python-version: "3.15"
           # A publish workflow does not restore a cache a pull request could have written.
           enable-cache: false
+      - uses: ./.github/actions/pillow-build-deps
       # SOURCE_DATE_EPOCH pins the archive timestamps to the commit, so rebuilding the
       # same commit yields the same wheel and sdist.
       - name: Build the wheel and sdist
