@@ -50,10 +50,16 @@ async def designer_status() -> DesignerStatus:
 
 @mcp.tool(annotations=READ_ONLY)
 async def material_info(
-    path: Annotated[str, Field(description="Workspace .sbsar path.")],
+    path: Annotated[
+        str,
+        Field(
+            description="Workspace .sbsar path, or builtin:templates/<name>.",
+            examples=["builtin:templates/01_02_pbr_metallic_roughness"],
+        ),
+    ],
     timeout_seconds: Annotated[Timeout, Field(description="Timeout (s).")] = 600,
 ) -> DesignerMaterial:
-    """List graphs in a cooked .sbsar without writing."""
+    """List graphs in a cooked .sbsar or built-in Designer template."""
     return await operations.info(path, timeout_seconds)
 
 
@@ -191,7 +197,13 @@ GRAPH_DEFAULTS = {"query": "", "offset": 0, "limit": 100}
 
 @mcp.tool(annotations=READ_ONLY)
 async def graph_inspect(
-    path: Annotated[str, Field(description="Workspace .sbs path.")],
+    path: Annotated[
+        str,
+        Field(
+            description="Workspace .sbs path, or builtin:templates/<name>.",
+            examples=["builtin:templates/01_02_pbr_metallic_roughness"],
+        ),
+    ],
     timeout_seconds: Annotated[
         StrictInt, Field(ge=1, le=600, description="Timeout (s).")
     ] = 300,
@@ -202,7 +214,9 @@ async def graph_inspect(
 
 @mcp.tool(annotations=READ_ONLY)
 async def graph_catalog(
-    path: Annotated[str | None, Field(description="Optional workspace .sbs path.")] = None,
+    path: Annotated[
+        str | None, Field(description="Optional workspace or builtin: .sbs path.")
+    ] = None,
     query: Annotated[str, Field(max_length=128, description="Node ID search text.")] = "",
     offset: Annotated[StrictInt, Field(ge=0, description="First result index.")] = 0,
     limit: Annotated[StrictInt, Field(ge=1, le=500, description="Maximum results.")] = 100,
@@ -223,7 +237,9 @@ async def graph(
         str | None,
         Field(description="New directory; omit for inspect/catalog."),
     ] = None,
-    path: Annotated[str | None, Field(description="Workspace .sbs for edit/inspect.")] = None,
+    path: Annotated[
+        str | None, Field(description="Workspace .sbs for edit; inspect also accepts builtin:.")
+    ] = None,
     recipe: Annotated[
         GraphRecipe | None, Field(description="create/edit: operations.")
     ] = None,

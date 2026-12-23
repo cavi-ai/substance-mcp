@@ -264,6 +264,15 @@ class FakeCliTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "truncated"):
             asyncio.run(operations.info("m.sbsar", 30))
 
+    def test_builtin_material_info_cooks_a_template_without_writing_the_workspace(self):
+        before = set(self.workspace.iterdir())
+        result = asyncio.run(operations.info(
+            "builtin:templates/01_02_pbr_metallic_roughness", 30))
+        self.assertEqual(result["sbsar"], "builtin:templates/01_02_pbr_metallic_roughness")
+        self.assertEqual(result["graphs"][0]["url"], "pkg://metallic_roughness")
+        self.assertEqual(set(self.workspace.iterdir()), before)
+        self.assertEqual(self.calls()[0][0], "sbscooker")
+
     def test_cook_flags(self):
         result = asyncio.run(operations.cook(
             None, "packages/brick_1", "c", True, False, 30))
@@ -369,6 +378,19 @@ class FakeCliTests(unittest.TestCase):
         self.assertEqual(len(launches), 2)
         written = set(self.workspace.iterdir()) - before
         self.assertEqual({path.name for path in written}, {".cavi-designer-authoring.lock"})
+        graph.CATALOG.clear()
+        cached = asyncio.run(graph.query("catalog", query="UNI"))
+        self.assertEqual(cached["definitions"], ["sbs::compositing::uniform"])
+        launches = [call for call in self.calls() if call[0] == "Adobe Substance 3D Designer"]
+        self.assertEqual(len(launches), 2)
+
+    def test_graph_inspect_accepts_a_builtin_template(self):
+        from cavi_substance_mcp.designer import graph
+
+        result = asyncio.run(graph.query(
+            "inspect", "builtin:templates/01_02_pbr_metallic_roughness"))
+        self.assertEqual(result["action"], "inspect")
+        self.assertTrue(result["simulated"])
 
     def test_bake_antialiasing_reaches_every_projecting_baker(self):
         asyncio.run(operations.bake("meshes/low.fbx", "meshes/high.fbx", None,

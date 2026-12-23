@@ -22,6 +22,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 - Painter `wait_ready` returns immediately when Painter is unreachable.
 - Painter material fill parameters are readable, and queued inspection and capture report a busy connection.
 - Designer live graph requests leave the server responsive, skip expired queued work, and unload packages they opened on failure.
+- Designer `material_info` and `graph_inspect` accept `builtin:templates/<name>` so a read with no workspace file can succeed.
 - Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
 - Windows is not a claimed platform.
 
@@ -31,6 +32,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 - Painter and Sampler in-app operations are split across sibling modules behind the same dispatch.
 - Eval catalog budgets match the dedicated read-only and capture tools.
 - Painter `capture`, `bake_status` and `project_wait_ready` advertise dedicated result schemas.
+- Designer `material_info` and `graph_inspect` advertise built-in template path examples.
 
 ## 0.15.0 - 2026-11-21
 

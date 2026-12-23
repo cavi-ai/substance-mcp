@@ -6,13 +6,13 @@
       "probe": "discovery-cost",
       "access": "read_only",
       "max_tools": 7,
-      "max_schema_bytes": 16520
+      "max_schema_bytes": 16751
     },
     {
       "id": "token-budget",
       "probe": "token-cost",
       "access": "read_only",
-      "max_total_tokens": 4130,
+      "max_total_tokens": 4188,
       "max_tool_tokens": 1450
     },
     {

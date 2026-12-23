@@ -3,6 +3,7 @@
 import asyncio
 import math
 import re
+import tempfile
 import time
 from pathlib import Path
 
@@ -82,6 +83,22 @@ async def graphs_of(sbsar: Path, timeout: float) -> list[dict]:
 
 
 async def info(sbsar: str, timeout: float) -> dict:
+    if sbsar.startswith("builtin:"):
+        cooked = builtin_file(sbsar.removeprefix("builtin:"))
+        tool = runner.installation().require("sbscooker")
+        with tempfile.TemporaryDirectory(prefix="cavi-designer-info-") as temp:
+            dest = Path(temp)
+            result = await proc.run([
+                tool, "--inputs", cooked, "--output-path", dest,
+                "--expose-output-size", "1", "--expose-random-seed", "1",
+            ], timeout)
+            sbsar_path = dest / f"{cooked.stem}.sbsar"
+            if result.returncode:
+                raise RuntimeError(runner.failure(result, "sbscooker"))
+            if not sbsar_path.is_file() or sbsar_path.stat().st_size == 0:
+                raise RuntimeError("sbscooker exited 0 but wrote no .sbsar")
+            graphs = await graphs_of(sbsar_path, timeout)
+        return {"sbsar": sbsar, "graphs": graphs, "presets": None}
     path = source(sbsar, {".sbsar"})
     return {"sbsar": rel(path), "graphs": await graphs_of(path, timeout), "presets": None}
 
