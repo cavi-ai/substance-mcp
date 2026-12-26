@@ -4,11 +4,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ## Unreleased
 
-### Fixed
-
-- Use Pillow with the upstream ImageMath security fix.
-
-## 0.16.0 - 2026-12-23
+## 0.16.0 - 2026-12-26
 
 ### Added
 
@@ -42,6 +38,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 - Eval catalog budgets match the dedicated read-only and capture tools.
 - Painter `capture`, `bake_status` and `project_wait_ready` advertise dedicated result schemas.
 - Designer `material_info` and `graph_inspect` advertise built-in template path examples.
+- Use Pillow with the upstream ImageMath security fix.
 
 ## 0.15.0 - 2026-11-21
 
