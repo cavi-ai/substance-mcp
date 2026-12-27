@@ -62,6 +62,13 @@ Designer and Sampler need no launch step: their servers start the application's
 command-line tools for each call. See [Designer tools](../designer/tools.md) and
 [Sampler tools](../sampler/tools.md).
 
+## See a material revision
+
+![Blender renders of a green utility case with painted roughness values of 0.18 and 0.68](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)
+
+[Recreate the uniform-fill revision in Painter](https://github.com/cavi-ai/substance-mcp/blob/main/examples/painter/uniform-fill-revision/README.md) and compare the exported roughness maps.
+
 ## Work from a checkout
 
-To work from a source checkout, see `CONTRIBUTING.md` in the repository.
+To work from a source checkout, see
+[CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md).

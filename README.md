@@ -77,9 +77,21 @@ Ask your assistant to confirm that Painter is connected and wait until the proje
 
 ## See a material revision
 
-[![Blender views of Painter exports before and after a roughness revision](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)](examples/painter/uniform-fill-revision/README.md)
+Change a utility case's painted roughness from 0.18 to 0.68, inspect the exported
+PNG16 maps, and reopen the saved project copy. The example includes the original
+mesh, maps and steps to recreate an editable Painter project locally.
 
-[Explore the editable Painter example](examples/painter/uniform-fill-revision/README.md), including the mesh, maps and steps to recreate it locally. The views are Blender renders of Painter exports.
+<table>
+  <tr>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-018-x.png" alt="Green utility case with painted roughness 0.18, rendered in Blender using Painter exports" width="100%"></td>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-068-x.png" alt="The same utility case with painted roughness 0.68 under the same Blender lighting" width="100%"></td>
+  </tr>
+  <tr><td align="center">Painted roughness 0.18</td><td align="center">Painted roughness 0.68</td></tr>
+</table>
+
+These Blender renders use actual Painter exports with the same camera, lighting and framing.
+
+[Recreate the uniform-fill revision and inspect the scalar results](examples/painter/uniform-fill-revision/README.md).
 
 ## Documentation
 

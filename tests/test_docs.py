@@ -60,6 +60,17 @@ def first_table_names(text):
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_installation_build_links_to_hosted_material_comparison(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "built"
+            build_documentation({**IDENTITY, "output_root": output})
+            installation = (output / "introduction" / "installation.md").read_text()
+        self.assertRegex(
+            installation,
+            r"!\[[^\]\n]+\]\(https://cavi-ai\.xyz/docs-assets/substance-mcp/[0-9a-f]{40}/"
+            r"examples/painter/uniform-fill-revision/utility-case-roughness-poster\.png\)",
+        )
+
     def test_build_is_complete_stamped_and_reproducible(self):
         with tempfile.TemporaryDirectory() as temp:
             first, second = Path(temp) / "first", Path(temp) / "second"
