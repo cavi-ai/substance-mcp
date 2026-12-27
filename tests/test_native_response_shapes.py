@@ -58,6 +58,47 @@ def cases():
             {"presets": []},
             {"resources": [], "truncated": False},
             {"layers": [], "node_count": 0, "truncated": False},
+            {"connected": False, "reason": "refused"},
+            {"uid": 1, "parameters": []},
+        ],
+        "PainterCaptureResult": [
+            {"path": "cap/viewport.png", "kind": "viewport", "preview": "cap/viewport.png"},
+            {"path": "cap/viewport.png", "kind": "viewport", "preview": "cap/viewport.png",
+             "window_preview": "cap/painter.png"},
+            {"connected": False, "reason": "refused"},
+        ],
+        "PainterWaitReady": [
+            {
+                "connected": True,
+                "ready": True,
+                "waiting_on": [],
+                "waited_seconds": 0.1,
+                "busy": False,
+                "open": True,
+                "file": None,
+            },
+            {
+                "connected": False,
+                "ready": False,
+                "waiting_on": ["connection"],
+                "waited_seconds": 1.0,
+                "reason": "refused",
+            },
+        ],
+        "PainterBakeStatus": [
+            {
+                "busy": False,
+                "running": False,
+                "reconciled": False,
+                "status": None,
+                "progress": None,
+                "seconds_since_start": None,
+                "texture_sets": [],
+                "maps": {},
+                "mesh_maps": {},
+            },
+            {"connected": False, "reason": "refused"},
+            {"connected": True, "busy": True, "reason": "queued"},
         ],
         "PainterLayerResult": [
             {
@@ -78,6 +119,10 @@ def cases():
                 "effects": [],
             },
             {"uid": 1, "name": "Fill", "visible": True, "channels": [None], "changed": ["opacity"]},
+            {"uid": 1, "projection": {
+                "mode": "UV",
+                "uv_transformation": {"scale_mode": "Factors", "scale": [2.0, 3.0]},
+            }},
         ],
         "PainterBakeResult": [
             {
@@ -216,6 +261,15 @@ def cases():
                 "removed": "Filter",
                 "position": 0,
                 "saved": True,
+            },
+        ],
+        "SamplerCaptureResult": [
+            {
+                "project": "stone.ssa",
+                "asset": "Stone",
+                "path": "view/viewport.png",
+                "preview": "view/viewport.png",
+                "directory": "view",
             },
         ],
         "SamplerExportResult": [

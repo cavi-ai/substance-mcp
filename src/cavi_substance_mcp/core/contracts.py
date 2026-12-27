@@ -41,6 +41,9 @@ class DesignerStatus(Result):
     source: str
     bin_dir: str
     binaries: dict[str, Binary]
+    packages_dir: str | None
+    package_count: int
+    templates: list[str]
     workspace: str
     workspace_exists: bool
 
@@ -52,7 +55,7 @@ class SamplerStatus(Result):
     version: str | None
     scripts_dir: str
     scripts_dir_exists: bool
-    running: bool
+    running: bool | None
     workspace: str
     workspace_exists: bool
 
@@ -83,6 +86,8 @@ class PainterProject(VariantResult):
         ("saved", "file", "needs_saving"),
         ("path", "bytes", "manifest"),
         ("connected", "ready", "waiting_on", "waited_seconds"),
+        ("updated",),
+        ("environment", "color_lut", "tone_mapping"),
     )
     nullable_shape_fields = frozenset({"file", "default_texture_resolution", "template"})
     requested: str | None = None
@@ -104,12 +109,26 @@ class PainterProject(VariantResult):
     waited_seconds: Number | None = None
 
 
+class PainterWaitReady(Result):
+    connected: bool
+    ready: bool
+    waiting_on: list[str]
+    waited_seconds: Number
+    reason: str | None = None
+    busy: bool | None = None
+    open: bool | None = None
+    file: str | None = None
+    needs_saving: bool | None = None
+
+
 class PainterInspection(VariantResult):
     shapes = (
         ("texture_sets",),
         ("presets",),
         ("resources", "truncated"),
         ("layers", "node_count", "truncated"),
+        ("connected",),
+        ("parameters",),
     )
     texture_sets: list[Record] | None = None
     presets: list[Record] | None = None
@@ -117,15 +136,35 @@ class PainterInspection(VariantResult):
     truncated: bool | None = None
     layers: list[Record] | None = None
     node_count: int | None = None
+    connected: bool | None = None
+    busy: bool | None = None
+    reason: str | None = None
+    parameters: list[Record] | None = None
+    uid: int | None = None
+
+
+class PainterCaptureResult(VariantResult):
+    shapes = (("path",), ("connected",))
+    path: str | None = None
+    kind: str | None = None
+    preview: str | None = None
+    window_preview: str | None = None
+    connected: bool | None = None
+    busy: bool | None = None
+    reason: str | None = None
 
 
 class PainterLayerResult(VariantResult):
-    shapes = (("uid",), ("deleted", "name"))
+    shapes = (("uid",), ("deleted", "name"), ("replaced", "resource_url"))
     uid: int | None = None
     deleted: int | None = None
     name: str | None = None
     texture_set: str | None = None
     mask: str | None = None
+    base_color: list[Number] | None = None
+    roughness: Number | None = None
+    metallic: Number | None = None
+    projection: Record | None = None
 
 
 class PainterBrushResult(VariantResult):
@@ -175,6 +214,25 @@ class PainterBakeResult(VariantResult):
     mesh_maps: Record | None = None
 
 
+class PainterBakeStatus(VariantResult):
+    shapes = (
+        ("busy", "running", "reconciled", "texture_sets", "maps"),
+        ("connected",),
+    )
+    nullable_shape_fields = frozenset({"status", "progress", "seconds_since_start"})
+    busy: bool | None = None
+    running: bool | None = None
+    reconciled: bool | None = None
+    texture_sets: list[str] | None = None
+    maps: dict[str, list[str]] | None = None
+    status: str | None = None
+    progress: Any = None
+    seconds_since_start: Number | None = None
+    mesh_maps: Record | None = None
+    connected: bool | None = None
+    reason: str | None = None
+
+
 class PackedOutput(Result):
     name: str
     path: str
@@ -203,9 +261,9 @@ class DesignerMaterial(VariantResult):
 
 class DesignerGraphResult(Result):
     action: Literal['create', 'edit', 'inspect', 'catalog']
-    directory: str
-    manifest: str
-    report: str
+    directory: str | None = None
+    manifest: str | None = None
+    report: str | None = None
     package: str | None = None
     graphs: list[Record] | None = None
     node_ids: dict[str, str] | None = None
@@ -262,16 +320,25 @@ class SamplerAssetResult(VariantResult):
 
 class SamplerLayerResult(VariantResult):
     shapes = (
-        ("project", "asset", "layer", "saved"),
-        ("project", "asset", "removed", "position", "saved"),
+        ("layer",),
+        ("removed", "position"),
     )
     nullable_shape_fields = frozenset({"asset", "layer", "applies_to", "blend_applies_to"})
-    project: str | None = None
-    asset: Any = None
+    project: str
+    asset: Any
     layer: Record | str | None = None
-    saved: bool | None = None
+    saved: bool
     removed: str | None = None
     position: int | None = None
+    exposures: list[Record] | None = None
+
+
+class SamplerCaptureResult(Result):
+    project: str
+    asset: str
+    path: str
+    preview: str
+    directory: str
 
 
 class SamplerExportResult(Result):
@@ -287,16 +354,10 @@ class SamplerExportResult(Result):
 
 class SamplerBuildResult(VariantResult):
     shapes = (
-        ("directory", "project", "assets", "inputs", "steps", "job", "source", "dry_run"),
+        ("directory", "dry_run"),
         (
             "status",
-            "job",
             "job_sha256",
-            "project",
-            "source",
-            "assets",
-            "steps",
-            "inputs",
             "outputs",
             "schema",
             "app",
@@ -305,12 +366,12 @@ class SamplerBuildResult(VariantResult):
     )
     nullable_shape_fields = frozenset({"project", "source", "version", "seconds"})
     directory: str | None = None
-    project: str | None = None
-    assets: list[str | Record] | None = None
-    inputs: list[str | Record] | None = None
-    steps: list[str | Record] | None = None
-    job: str | None = None
-    source: str | None = None
+    project: str | None
+    assets: list[str | Record]
+    inputs: list[str | Record]
+    steps: list[str | Record]
+    job: str
+    source: str | None
     dry_run: Literal[True] | None = None
     schema_version: int | None = Field(default=None, alias="schema")
     app: Literal["sampler"] | None = None

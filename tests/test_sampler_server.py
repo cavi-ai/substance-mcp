@@ -70,6 +70,11 @@ class ServerContractTests(unittest.TestCase):
             action="create", directory="projects", name="Rock", timeout_seconds=TIMEOUT))
         return "projects/Rock.ssa"
 
+    def test_inspect_timeout_defaults_to_two_minutes(self):
+        tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+        timeout = tools["sampler_inspect"].input_schema["properties"]["timeout_seconds"]
+        self.assertEqual(timeout.get("default"), 120)
+
     def test_inspect_project_requires_a_project(self):
         with self.assertRaisesRegex(ValueError, "project is required for action=project"):
             self.run_tool(server.sampler_inspect, action="project")
@@ -94,7 +99,9 @@ class ServerContractTests(unittest.TestCase):
                 await client.initialize()
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 validator = Draft202012Validator(tools["sampler_inspect"].input_schema)
-                for arguments in ({"action": "catalog"},
+                discovery = tools["sampler_inspect"].input_schema["properties"]["action"]["enum"][0]
+                self.assertEqual(discovery, "catalog")
+                for arguments in ({"action": discovery},
                                   {"action": "project", "project": project},
                                   {"action": "asset", "project": project, "asset": "Rock"}):
                     with self.subTest(arguments=arguments):

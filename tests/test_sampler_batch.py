@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
 from cavi_mcp_core import apps
 from clock import Clock
+from designer_fake_cli import install as install_designer
 from env import SAMPLER, patched_environment
 from launcher import write_launcher
 from sampler_fake_cli import ENV, install
@@ -24,6 +25,14 @@ TIMEOUT = 60
 
 
 class JobModelTests(unittest.TestCase):
+    def test_photo_to_material_job_matches_the_published_recipe(self):
+        payload = job.photo_to_material_job("photos/albedo.png", "jobs/photo-to-pbr")
+        parsed = job.Job.model_validate(payload)
+        self.assertEqual([step.action for step in parsed.steps],
+                         ["create_asset", "import_images", "insert_filter",
+                          "set_parameters", "export"])
+        self.assertEqual(parsed.steps[1].import_option, "image_to_material_B2M")
+
     def test_schema_and_defaults(self):
         parsed = job.Job.model_validate(job_data())
         self.assertEqual(parsed.schema_version, 1)
@@ -79,10 +88,32 @@ class JobModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.Job.model_validate(data)
 
+    def test_expose_step_validates_and_set_parameters_refuses_exposures(self):
+        data = job_data()
+        data["steps"].insert(-1, {
+            "action": "expose", "asset": "Rock", "layer": "Tiling",
+            "exposures": [{"parameter": "Tiling", "label": "Repeat"}],
+        })
+        parsed = job.Job.model_validate(data)
+        step = next(item for item in parsed.steps if item.action == "expose")
+        self.assertEqual(step.exposures[0].group, "")
+        self.assertEqual(step.exposures[0].label, "Repeat")
+        blank = job_data()
+        blank["steps"].insert(-1, {
+            "action": "expose", "asset": "Rock", "layer": "Tiling",
+            "exposures": [{"parameter": "Tiling", "label": "   "}],
+        })
+        with self.assertRaisesRegex(ValueError, "label"):
+            job.Job.model_validate(blank)
+        foreign = job_data()
+        foreign["steps"][2]["exposures"] = [{"parameter": "Tiling", "label": "Repeat"}]
+        with self.assertRaises(ValueError):
+            job.Job.model_validate(foreign)
+
 
 class TargetTests(unittest.TestCase):
     def test_engine_defaults(self):
-        self.assertEqual(targets.preset_for("unreal"), "Unreal Engine 4")
+        self.assertEqual(targets.preset_for("unreal"), "Unreal Engine 5")
         self.assertEqual(targets.preset_for("unity"), "Unity HD Render Pipeline Standard")
         self.assertEqual(targets.preset_for("blender"), "Blender Cycles/Eevee")
         self.assertIsNone(targets.preset_for("generic"))
@@ -352,8 +383,39 @@ class BatchTests(unittest.TestCase):
                          ["photos/albedo.png"])
         export = next(step for step in manifest["steps"] if step["action"] == "export")
         self.assertEqual(export["result"]["target"], "unreal")
-        self.assertEqual(export["result"]["preset"], "Unreal Engine 4")
+        self.assertEqual(export["result"]["preset"], "Unreal Engine 5")
         self.assertTrue((self.workspace / "jobs/rock/manifest.json").is_file())
+
+    def test_job_export_waits_for_the_targets_own_maps(self):
+        def run(name, preset):
+            step = {
+                "action": "export", "asset": "Rock", "target": "unreal",
+                "outputs": ["textures"], "wait_seconds": 1, "resolution": 64,
+            }
+            if preset is not None:
+                step["preset"] = preset
+            data = job_data(directory=f"jobs/{name}")
+            data["steps"] = [step]
+            return run_job_file(self.write_job(f"{name}.json", data), self.workspace)
+
+        with patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "missing"}):
+            for name, preset in (("own-filled", None), ("own-preset", "Unreal Engine 5")):
+                with (
+                    self.subTest(preset=preset),
+                    self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"),
+                ):
+                    run(name, preset)
+            manifest = run("other-preset", "Blender Cycles/Eevee")
+        self.assertEqual(manifest["status"], "success")
+        files = [
+            Path(item).name
+            for row in manifest["steps"][-1]["result"]["outputs"]
+            for item in row["files"]
+        ]
+        self.assertEqual(
+            sorted(files),
+            ["Rock_basecolor.png", "Rock_normal.png", "Rock_roughness.png"],
+        )
 
     def test_all_engine_targets(self):
         for target in ("unreal", "unity", "blender", "generic"):
@@ -687,6 +749,45 @@ class BatchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "share export directory"):
                     run_job_file(path, self.workspace)
                 self.assertFalse((self.workspace / data["directory"]).exists())
+
+    def test_expose_preflight_and_executor_call_expose(self):
+        source = self.source_seed("expose-seed", material=False)
+        digest = (self.workspace / source).read_bytes()
+        path = self.source_job("expose-job", source, [
+            {"action": "expose", "asset": "Rock", "layer": "Tiling",
+             "exposures": [{"parameter": "Tiling", "label": "Repeat", "group": "Tile"}]},
+            {"action": "export", "asset": "Rock", "target": "unity", "directory": "unity"},
+        ])
+        log = self.workspace / "expose.log"
+        os.environ["FAKE_SAMPLER_EXPOSE_LOG"] = str(log)
+        plan = batch.validate_with_project(path, self.workspace)
+        self.assertEqual(plan["project_check"], "ok")
+        self.assertFalse(log.exists())
+        self.assertEqual((self.workspace / source).read_bytes(), digest)
+        with patch.dict(os.environ, {"CAVI_DESIGNER_BIN_DIR": str(
+                install_designer(self.workspace.parent))}):
+            manifest = run_job_file(path, self.workspace)
+        step = next(item for item in manifest["steps"] if item["action"] == "expose")
+        self.assertEqual(step["result"]["exposures"], [
+            {"parameter": "tiling", "label": "Repeat", "group": "Tile"},
+        ])
+        self.assertEqual(step["result"]["layer"]["name"], "Tiling")
+        self.assertTrue(step["result"]["saved"])
+        project = json.loads((self.workspace / "jobs/expose-job/RockCopy.ssa").read_text())
+        layer = next(item for item in project["assets"][0]["layers"] if item["name"] == "Tiling")
+        self.assertEqual(layer["published"], [
+            {"parameter": "tiling", "exposed_label": "Repeat", "exposed_group": "Tile"},
+        ])
+        self.assertEqual(json.loads(log.read_text()), layer["published"][0])
+        image = self.source_job("expose-image", source, [
+            {"action": "expose", "asset": "Rock", "layer": "Image Import",
+             "exposures": [{"parameter": "Input Image", "label": "Photo"}]},
+            {"action": "export", "asset": "Rock", "target": "unity", "directory": "unity"},
+        ])
+        with self.assertRaisesRegex(
+                job.JobValidationError, "image parameter and is not supported"):
+            batch.validate_with_project(image, self.workspace)
+        self.assertEqual((self.workspace / source).read_bytes(), digest)
 
     def test_remove_layer(self):
         data = job_data(directory="jobs/remove")

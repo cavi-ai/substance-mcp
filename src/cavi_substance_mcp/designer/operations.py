@@ -3,6 +3,7 @@
 import asyncio
 import math
 import re
+import tempfile
 import time
 from pathlib import Path
 
@@ -82,6 +83,27 @@ async def graphs_of(sbsar: Path, timeout: float) -> list[dict]:
 
 
 async def info(sbsar: str, timeout: float) -> dict:
+    if sbsar.startswith("builtin:"):
+        cooked = builtin_file(sbsar.removeprefix("builtin:"))
+        tool = runner.installation().require("sbscooker")
+        with tempfile.TemporaryDirectory(prefix="cavi-designer-info-") as temp:
+            dest = Path(temp)
+            deadline = time.monotonic() + timeout
+            result = await proc.run([
+                tool, "--inputs", cooked, "--output-path", dest,
+                "--expose-output-size", "1", "--expose-random-seed", "1",
+            ], timeout)
+            sbsar_path = dest / f"{cooked.stem}.sbsar"
+            if result.returncode:
+                raise RuntimeError(runner.failure(result, "sbscooker"))
+            if not sbsar_path.is_file() or sbsar_path.stat().st_size == 0:
+                raise RuntimeError("sbscooker exited 0 but wrote no .sbsar")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Material info used its {timeout} s before sbsrender info started")
+            graphs = await graphs_of(sbsar_path, remaining)
+        return {"sbsar": sbsar, "graphs": graphs, "presets": None}
     path = source(sbsar, {".sbsar"})
     return {"sbsar": rel(path), "graphs": await graphs_of(path, timeout), "presets": None}
 
@@ -136,6 +158,9 @@ async def cook(path, builtin, directory, expose_output_size, expose_random_seed,
 
 def _number(value, integer: bool) -> str:
     if integer:
+        if type(value) is bool:
+            # A toggle is an integer input that takes 0 or 1.
+            return str(int(value))
         if type(value) is not int:
             raise ValueError("Integer input expects integers")
         return str(value)
@@ -171,7 +196,7 @@ def pick_graph(graphs: list[dict], graph: str | None) -> dict:
 
 
 async def render(sbsar, graph, directory, values, resolution, seed, preset, outputs, fmt,
-                 bit_depth, spec, timeout):
+                 bit_depth, spec, timeout, images=None):
     path = source(sbsar, {".sbsar"})
     if bit_depth not in RENDER_DEPTHS[fmt]:
         raise ValueError(f"bit_depth {bit_depth} unsupported for {fmt}")
@@ -193,12 +218,22 @@ async def render(sbsar, graph, directory, values, resolution, seed, preset, outp
         if key not in inputs:
             raise ValueError(f"Unknown input {key}; graph inputs: "
                              + ", ".join(sorted(set(inputs) - RESERVED)[:64]))
+        if inputs[key]["type"] == "IMAGE":
+            raise ValueError(f"Input {key} is an image; pass it in images")
         args += ["--set-value", value_arg(inputs[key], value)]
+    entries = []
+    for key, value in (images or {}).items():
+        if inputs.get(key, {}).get("type") != "IMAGE":
+            raise ValueError(f"{key} is not an image input; image inputs: " + ", ".join(
+                sorted(name for name, item in inputs.items() if item["type"] == "IMAGE")[:64]))
+        entries.append(source(value, packing.READABLE))
+        args += ["--set-entry", f"{key}@{entries[-1]}"]
     if resolution is not None:
         if "$outputsize" not in inputs:
             raise ValueError("Graph does not expose $outputsize")
-        exponent = resolution.bit_length() - 1
-        args += ["--set-value", f"$outputsize@{exponent},{exponent}"]
+        width, height = resolution if isinstance(resolution, list) else (resolution,) * 2
+        args += ["--set-value",
+                 f"$outputsize@{width.bit_length() - 1},{height.bit_length() - 1}"]
     if seed is not None:
         if "$randomseed" not in inputs:
             raise ValueError("Graph does not expose $randomseed")
@@ -217,7 +252,7 @@ async def render(sbsar, graph, directory, values, resolution, seed, preset, outp
         if result.returncode:
             raise RuntimeError(runner.failure(result, "sbsrender render"))
         report = runner.parse_report(runner.parsed_stdout(result, "sbsrender render"))
-        produced, maps = [], {}
+        produced, files, claims = [], [], {}
         for entry in report:
             for output in entry.get("outputs", []) if isinstance(entry, dict) else []:
                 file = Path(str(output.get("value", ""))).resolve()
@@ -226,10 +261,26 @@ async def render(sbsar, graph, directory, values, resolution, seed, preset, outp
                 usages = [u for u in output.get("usages", []) if isinstance(u, str) and u]
                 produced.append({"id": output.get("identifier"), "label": output.get("label"),
                                  "usages": usages, "file": rel(file)})
+                files.append(file)
                 for key in usages or [output.get("identifier")]:
-                    maps.setdefault(key, file)
+                    claims.setdefault(key, []).append((output.get("identifier"), file))
         if not produced:
             raise RuntimeError("sbsrender reported no outputs")
+        # A usage several outputs carry is listed by each output's identifier instead.
+        maps, shared = {}, {}
+        for key, claimants in claims.items():
+            if len(claimants) == 1:
+                maps[key] = claimants[0][1]
+            else:
+                shared[key] = [ident for ident, _ in claimants]
+                maps.update((str(ident), file) for ident, file in claimants)
+        if spec is not None:
+            for item in spec.maps:
+                for channel in item.channels.values():
+                    usage = channel.removeprefix("1-")
+                    if usage in shared:
+                        raise ValueError(f"{usage} comes from outputs {', '.join(shared[usage])};"
+                                         " render one of them with outputs to pack it")
         reply = {"directory": rel(dest), "graph": selected["url"],
                  "maps": {key: rel(file) for key, file in maps.items()}, "outputs": produced,
                  "report": report}
@@ -240,11 +291,12 @@ async def render(sbsar, graph, directory, values, resolution, seed, preset, outp
             packed_paths = [item["path"] for item in packed["maps"]]
             reply["packed"] = _packed(packed)
         manifest_path = receipts.write_manifest(
-            dest, "designer", "render", workspace.root(), inputs=[path],
-            outputs=[*maps.values(), *packed_paths],
+            dest, "designer", "render", workspace.root(), inputs=[path, *entries],
+            outputs=[*files, *maps.values(), *packed_paths],
             parameters={"graph": selected["url"], "values": values,
                         "resolution": resolution, "seed": seed, "preset": preset,
-                        "outputs": outputs, "format": fmt, "bit_depth": bit_depth},
+                        "outputs": outputs, "format": fmt, "bit_depth": bit_depth,
+                        "pack": None if spec is None else spec.model_dump(mode="json")},
             seconds=time.monotonic() - started, version=await runner.version(tool),
         )
         reply["manifest"] = rel(manifest_path)
@@ -294,6 +346,8 @@ def bake_args(name, low, high, cage, dest, options) -> list:
                 args += ["--projection.max_height", repr(float(options["max_frontal"]))]
             if options.get("max_rear") is not None:
                 args += ["--projection.max_depth", repr(float(options["max_rear"]))]
+        if options.get("antialiasing", "none") != "none":
+            args += ["--projection.sampling_rate", options["antialiasing"]]
         if options.get("match_by_name"):
             args += ["--projection.mesh_match_mode", "match_mesh_name",
                      "--name_suffix_low", options["suffix_low"],
@@ -317,10 +371,13 @@ async def bake(low, high, cage, maps, directory, options, timeout):
     files, timings = {}, {}
     with new_directory(directory) as dest:
         started_at = time.monotonic()
+        deadline = started_at + timeout
         for name in maps:
             started = time.monotonic()
+            if started >= deadline:
+                raise TimeoutError(f"Bake used its {timeout} s before {BAKERS[name]} started")
             args = bake_args(name, low_path, high_path, cage_path, dest, options)
-            result = await proc.run([tool, *args], timeout, cwd=dest)
+            result = await proc.run([tool, *args], deadline - started, cwd=dest)
             if result.returncode:
                 raise RuntimeError(runner.failure(result, f"{BAKERS[name]}"))
             target = dest / f"{name}.{options['format']}"

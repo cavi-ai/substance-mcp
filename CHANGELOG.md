@@ -6,16 +6,112 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ### Fixed
 
-- Match exposed Designer input bounds to their native annotation types.
-- Set authored Designer graph resolutions with absolute output-size inheritance.
+- Use Pillow with the upstream ImageMath security fix.
+
+## 0.16.0 - 2026-12-23
+
+### Added
+
+- Painter `inspect` action `parameters` reads generator, filter and Substance fill values.
+- Painter `capture` writes a channel PNG or a viewport and window PNG.
+- Painter `bake_status` and `project_wait_ready` are dedicated read-only tools.
+- Designer `material_info`, `graph_inspect` and `graph_catalog` are dedicated read-only tools.
+- Designer live plugin serves graph requests while Designer is running.
+- Sampler `sampler_capture` writes a 3D view PNG with `render_scene`.
+- Sampler `photo-to-material` writes a photo-to-material batch job.
+
+### Fixed
+
+- `SamplerStatus.running` accepts `null` when the process state is unknown.
+- Painter `inspect` returns `{connected: false, reason}` when Painter is unreachable.
+- Painter `bake_status` returns `{connected: false, reason}` when Painter is unreachable.
+- Painter `wait_ready` returns immediately when Painter is unreachable.
+- Painter material fill parameters are readable, and queued inspection and capture report a busy connection.
+- Designer live graph requests leave the server responsive, skip expired queued work, and unload packages they opened on failure.
+- Designer `material_info` and `graph_inspect` accept `builtin:templates/<name>` so a read with no workspace file can succeed.
+- Painter viewport capture rejects a Texture Set that is not active.
+- Designer live graph authoring keeps incomplete packages out of the output directory after a timeout.
+- Sampler inspect timeout defaults to 120 seconds and names a quit-and-retry recovery.
+- Sampler uses the renamed Unreal Engine 5 export preset and reports native export failures promptly.
+- Windows is not a claimed platform.
 
 ### Changed
 
-- The package version, and the release the documentation names, come from the git tag.
-- The server type, failure contract, schema compaction and subprocess runner come from `cavi-mcp-core`.
-- Application lookup, version and running-process probes come from `cavi-mcp-core`; the default install locations and override variables are unchanged.
-- Requires Python 3.15 or newer. Code that runs inside the Substance apps stays compatible with Python 3.11, the interpreter Sampler 6 embeds.
-- CI runs once, on Linux with Python 3.15, and a green `main` dispatches the game-art-pipeline server pin.
+- Painter bake tools table lists `cancel` and `lease_id`.
+- Painter and Sampler in-app operations are split across sibling modules behind the same dispatch.
+- Eval catalog budgets match the dedicated read-only and capture tools.
+- Painter `capture`, `bake_status` and `project_wait_ready` advertise dedicated result schemas.
+- Designer `material_info` and `graph_inspect` advertise built-in template path examples.
+
+## 0.15.0 - 2026-11-21
+
+### Added
+
+- Painter `layer_edit` action `projection` places a fill layer or fill effect in UV, triplanar, or planar projection.
+- Painter `layer_edit` projection accepts mirror and radial symmetry on triplanar and planar fills.
+- Sampler `sampler_layer` action `expose` and batch step `expose` publish a layer parameter with a label and group; grouped SBSAR export requires Designer’s `sbscooker`.
+- Designer graph `expose` writes optional `group` and `description` annotations, and inspect reports input annotation values.
+- Painter `export_textures` accepts `target` `unreal`, `unity`, or `blender` and expands it to channel maps.
+
+### Fixed
+
+- `texture_io.describe` is back: it reports a PNG, TIFF or EXR file's format, bit depth, sample type, size and channel count.
+
+## 0.14.0 - 2026-11-18
+
+### Added
+
+- Channel pack maps take `srgb: true` to sRGB-encode R, G and B; receipts record it.
+- Painter `layer_edit` effects `levels`, `filter`, `anchor_point`, `color_selection` and `compare_mask` in a layer's content or mask.
+- Painter `layer_edit sbsar_update` replaces a project graph with the same graph from a re-cooked `.sbsar`; `project update_resources` applies Painter's reloaded resources.
+- Painter `texture_set_settings mesh_maps` binds workspace images, such as Designer bakes, as mesh maps.
+- Painter `project` actions `save_as`, `save_template`, `export_mesh` and `display` (environment, color LUT, tone mapping).
+- Designer `material render` sets image inputs, boolean toggles and non-square sizes.
+- Designer `bake antialiasing` supersamples every projecting baker.
+- Designer `graph inspect` and `catalog` without `directory` write nothing; the catalog is cached per Designer version.
+- Painter `brush stroke` takes `uv: true` points in the UV tile; `prepare` reports the tile's viewport position as `viewport.uv`.
+
+### Changed
+
+- Painter `texture_fill` accepts PNG, EXR and TIFF up to 8192 px; float images bind in the working color space.
+- An unknown Painter blend mode lists every valid name.
+- Painter `layer_edit` and `brush` and every Sampler editing tool refuse arguments the chosen action does not use.
+- `CAVI_SUBSTANCE_WORKSPACE` must be an absolute path; a relative value is refused.
+- Painter and Sampler in-app code uses MCP Core's workspace, file and journal modules; requires MCP Core 0.1.5.
+- Output directory cleanup and tree removal come from MCP Core's workspace module.
+- Receipt manifests are written with MCP Core's durable JSON writer and readable by the owner only.
+- Receipts and job files containing NaN or Infinity are refused.
+- Designer graph errors raised inside Designer keep their exception type.
+- Designer bake `timeout_seconds` bounds all maps together (default 1800, at most 36000).
+- Designer bake `max_frontal` and `max_rear` accept 0 to 100, as in Painter.
+- 16-bit PNG output uses per-row PNG filters and is decoded without a per-row Python loop.
+- The pack memory limit counts working memory, not only decoded sources.
+
+### Fixed
+
+- Painter native brush strokes refuse a window handle that is not an `NSView` instead of crashing Painter.
+- Painter refuses a missing input file with the workspace input message instead of an OS error naming the absolute path.
+- Painter removes failed outputs that contain read-only files.
+- The Designer authoring lock is released explicitly on Windows.
+- A Sampler progress line split across two writes is delivered once complete instead of dropped; progress reads only new bytes.
+- The `sampler_inspect` input schema refuses the arguments an action does not use, as the tool does; `project` and `asset` are omitted, never null.
+- Sampler export completeness matches maps at the end of file names, so `normal` is no longer satisfied by an asset named `NormalRock` and `metallic` by an ORM map.
+- Painter strokes keep sub-pixel positions instead of truncating to whole pixels.
+- Designer render keeps every output that shares a usage, records all outputs in the receipt and refuses to pack an ambiguous usage.
+- Painter `brush` checks the mouse buttons macOS reports as held, so a button Qt still records after its release no longer blocks brush input.
+
+## 0.13.0 - 2026-11-09
+
+### Changed
+
+- Requires Python 3.15 or newer; scripts embedded in Substance applications retain Python 3.11 compatibility.
+- Use MCP Core for application discovery, tool responses, schemas, and subprocess execution.
+
+### Fixed
+
+- Match Designer input bounds to native property types and set graph resolutions with absolute inheritance.
+- Declare Designer resource status fields and reject undeclared tool arguments.
+- Start Painter in the background when requested.
 
 ## 0.12.0 - 2026-11-03
 

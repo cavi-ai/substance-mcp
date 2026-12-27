@@ -17,6 +17,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
     async def test_every_top_level_parameter_has_a_description(self):
         for app in (painter, designer, sampler):
             for tool in await app.mcp.list_tools():
+                self.assertGreaterEqual(len(tool.description.strip()), 40, tool.name)
                 for name, prop in tool.input_schema.get('properties', {}).items():
                     with self.subTest(tool=tool.name, parameter=name):
                         self.assertTrue(prop.get('description'))
@@ -50,3 +51,40 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                           {'action': 'asset', 'project': 'rock.ssa', 'asset': 'Rock'}):
             with self.subTest(arguments=arguments):
                 self.assertTrue(validate(arguments))
+
+    async def test_cook_rejects_a_missing_or_double_source(self):
+        message = '^cook needs exactly one of path or builtin$'
+        for arguments in ({'directory': 'out'},
+                          {'path': 'a.sbs', 'builtin': 'templates/brick', 'directory': 'out'}):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, message):
+                await designer.material(action='cook', **arguments)
+
+    async def test_painter_and_designer_catalogs_stay_within_origin_main_plus_new_tools(self):
+        painter_tools = await painter.mcp.list_tools()
+        designer_tools = await designer.mcp.list_tools()
+        painter_bytes = len(json.dumps(
+            [{'name': tool.name, 'description': tool.description,
+              'inputSchema': tool.input_schema} for tool in painter_tools],
+            separators=(',', ':')))
+        designer_bytes = len(json.dumps(
+            [{'name': tool.name, 'description': tool.description,
+              'inputSchema': tool.input_schema} for tool in designer_tools],
+            separators=(',', ':')))
+        layer_edit = next(tool for tool in painter_tools if tool.name == 'layer_edit')
+        graph = next(tool for tool in designer_tools if tool.name == 'graph')
+        self.assertLessEqual(painter_bytes, 15348)
+        self.assertLessEqual(designer_bytes, 11667)
+        self.assertLessEqual(len(json.dumps(
+            {'name': layer_edit.name, 'description': layer_edit.description,
+             'inputSchema': layer_edit.input_schema}, separators=(',', ':'))), 4331)
+        self.assertLessEqual(len(json.dumps(
+            {'name': graph.name, 'description': graph.description,
+             'inputSchema': graph.input_schema}, separators=(',', ':'))), 4644)
+
+    async def test_graph_table_refuses_the_same_arguments_as_dispatch(self):
+        with self.assertRaisesRegex(ValueError, 'directory is required'):
+            await designer.graph(action='create')
+        with self.assertRaisesRegex(ValueError, 'Not valid for action=create: path'):
+            await designer.graph(action='create', directory='out', path='a.sbs')
+        with self.assertRaisesRegex(ValueError, 'path is required'):
+            await designer.graph(action='inspect')

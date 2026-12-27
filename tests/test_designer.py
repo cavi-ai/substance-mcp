@@ -10,13 +10,16 @@ from unittest.mock import patch
 import numpy as np
 import png
 from home import isolate_home
+from jsonschema import Draft202012Validator
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
 from cavi_mcp_core import apps, proc
 from designer_fake_cli import ENV, install, sbsar
-from env import DESIGNER, patched_environment
+from env import DESIGNER, patched_environment, scrubbed_environment
 from launcher import write_launcher
 
 from cavi_substance_mcp import packing
@@ -261,6 +264,28 @@ class FakeCliTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "truncated"):
             asyncio.run(operations.info("m.sbsar", 30))
 
+    def test_builtin_material_info_cooks_a_template_without_writing_the_workspace(self):
+        before = set(self.workspace.iterdir())
+        with (
+            patch.object(operations, "time") as clock,
+            patch.object(proc, "run", wraps=proc.run) as run,
+        ):
+            clock.monotonic.side_effect = [10, 16]
+            result = asyncio.run(operations.info(
+                "builtin:templates/01_02_pbr_metallic_roughness", 30))
+        self.assertEqual([call.args[1] for call in run.await_args_list], [30, 24])
+        self.assertEqual(result["sbsar"], "builtin:templates/01_02_pbr_metallic_roughness")
+        self.assertEqual(result["graphs"][0]["url"], "pkg://metallic_roughness")
+        self.assertEqual(set(self.workspace.iterdir()), before)
+        self.assertEqual(self.calls()[0][0], "sbscooker")
+
+    def test_builtin_material_info_does_not_start_render_after_deadline(self):
+        with patch.object(operations, "time") as clock:
+            clock.monotonic.side_effect = [10, 40]
+            with self.assertRaisesRegex(TimeoutError, "before sbsrender info"):
+                asyncio.run(operations.info("builtin:templates/01_02_pbr_metallic_roughness", 30))
+        self.assertEqual([call[0] for call in self.calls()], ["sbscooker"])
+
     def test_cook_flags(self):
         result = asyncio.run(operations.cook(
             None, "packages/brick_1", "c", True, False, 30))
@@ -285,6 +310,48 @@ class FakeCliTests(unittest.TestCase):
         image = Image.open(self.workspace / "r/packed/T_Rock_BaseColor.png")
         self.assertEqual((image.size, image.getpixel((0, 0))), ((64, 64), (204, 102, 51, 128)))
 
+    def test_two_outputs_with_one_usage_are_both_kept_and_never_packed_by_guess(self):
+        data = json.loads(sbsar(["pkg://g"]))
+        data["graphs"][0]["outputs"].append(["basecolor_alt", "baseColor"])
+        (self.workspace / "two.sbsar").write_text(json.dumps(data))
+        result = asyncio.run(operations.render("two.sbsar", None, "r", None, 64, None, None,
+                                               None, "png", "8", None, 30))
+        self.assertEqual(result["maps"]["basecolor"], "r/basecolor.png")
+        self.assertEqual(result["maps"]["basecolor_alt"], "r/basecolor_alt.png")
+        self.assertNotIn("baseColor", result["maps"])
+        manifest = json.loads((self.workspace / "r/manifest.json").read_text())
+        self.assertIn("r/basecolor_alt.png", json.dumps(manifest["outputs"]))
+        with self.assertRaisesRegex(ValueError, "baseColor comes from outputs basecolor, "
+                                                "basecolor_alt"):
+            asyncio.run(operations.render("two.sbsar", None, "p", None, 64, None, None, None,
+                                          "png", "8", spec(HDRP | {"defaults": {"opacity": 1}}),
+                                          30))
+        self.assertFalse((self.workspace / "p").exists())
+    def test_render_sets_image_and_toggle_inputs_and_a_non_square_size(self):
+        data = json.loads(sbsar(["pkg://g"]))
+        data["graphs"][0]["inputs"] += [["mask", "IMAGE"], ["enabled", "INTEGER1"]]
+        (self.workspace / "img.sbsar").write_text(json.dumps(data))
+        (self.workspace / "maps").mkdir()
+        Image.new("L", (8, 8), 7).save(self.workspace / "maps/m.png")
+        result = asyncio.run(operations.render(
+            "img.sbsar", None, "r", {"enabled": True}, [64, 32], None, None, None, "png", "8",
+            None, 30, images={"mask": "maps/m.png"}))
+        command = self.calls()[-1]
+        entries = [command[i + 1] for i, item in enumerate(command) if item == "--set-entry"]
+        values = [command[i + 1] for i, item in enumerate(command) if item == "--set-value"]
+        self.assertEqual(entries, [f"mask@{(self.workspace / 'maps/m.png').resolve()}"])
+        self.assertEqual(values, ["enabled@1", "$outputsize@6,5"])
+        with Image.open(self.workspace / result["maps"]["baseColor"]) as image:
+            self.assertEqual(image.size, (64, 32))
+        manifest = json.loads((self.workspace / "r/manifest.json").read_text())
+        self.assertIn("maps/m.png", json.dumps(manifest["inputs"]))
+        with self.assertRaisesRegex(ValueError, "mask is an image; pass it in images"):
+            asyncio.run(operations.render("img.sbsar", None, "s", {"mask": 1}, None, None,
+                                          None, None, "png", "8", None, 30))
+        with self.assertRaisesRegex(ValueError, "enabled is not an image input"):
+            asyncio.run(operations.render("img.sbsar", None, "s", None, None, None, None, None,
+                                          "png", "8", None, 30, images={"enabled": "maps/m.png"}))
+
     def test_render_failure_cleans_up(self):
         data = json.loads(sbsar(["pkg://g"]))
         (self.workspace / "bad.sbsar").write_text(json.dumps({**data, "mode": "render_fail"}))
@@ -306,6 +373,74 @@ class FakeCliTests(unittest.TestCase):
         self.assertNotIn("--high_scene_paths", world)
         self.assertNotIn("--output_texture_orientation", ao)
         self.assertEqual(set(result["maps"]), {"normal", "world_normal", "ambient_occlusion"})
+
+    def test_graph_queries_write_nothing_and_launch_designer_once_per_version(self):
+        from cavi_substance_mcp.designer import graph, server
+
+        graph.CATALOG.clear()
+        before = set(self.workspace.iterdir())
+        found = asyncio.run(server.graph("catalog", query="UNI"))
+        page = asyncio.run(graph.query("catalog", offset=1, limit=1))
+        node = asyncio.run(graph.query("catalog", query="sbs::compositing::blend"))
+        again = asyncio.run(graph.query("catalog", query="sbs::compositing::blend"))
+        self.assertEqual(found["definitions"], ["sbs::compositing::uniform"])
+        self.assertEqual((page["definitions"], page["total"]), (["sbs::compositing::uniform"], 2))
+        self.assertEqual(node["node_schema"]["input"]["opacitymult"]["type"], "float")
+        self.assertEqual(again, node)
+        launches = [call for call in self.calls() if call[0] == "Adobe Substance 3D Designer"]
+        self.assertEqual(len(launches), 2)
+        written = set(self.workspace.iterdir()) - before
+        self.assertEqual({path.name for path in written}, {".cavi-designer-authoring.lock"})
+        graph.CATALOG.clear()
+        cached = asyncio.run(graph.query("catalog", query="UNI"))
+        self.assertEqual(cached["definitions"], ["sbs::compositing::uniform"])
+        launches = [call for call in self.calls() if call[0] == "Adobe Substance 3D Designer"]
+        self.assertEqual(len(launches), 2)
+
+    def test_graph_inspect_accepts_a_builtin_template(self):
+        from cavi_substance_mcp.designer import graph
+
+        result = asyncio.run(graph.query(
+            "inspect", "builtin:templates/01_02_pbr_metallic_roughness"))
+        self.assertEqual(result["action"], "inspect")
+        self.assertTrue(result["simulated"])
+
+    def test_graph_catalog_rebuilds_a_non_object_disk_cache(self):
+        from cavi_substance_mcp.designer import graph, server
+
+        cache = self.workspace.parent / "catalog.json"
+        cache.write_text("[]")
+        with (
+            patch.object(graph, "catalog_store", return_value=cache),
+            patch.object(graph, "CATALOG", {}),
+        ):
+            result = asyncio.run(server.graph("catalog", query="UNI"))
+        self.assertEqual(result["definitions"], ["sbs::compositing::uniform"])
+        self.assertIn("sbs::compositing::uniform", json.loads(cache.read_text())["definitions"])
+
+    def test_graph_catalog_keeps_results_when_disk_cache_cannot_be_written(self):
+        from cavi_substance_mcp.designer import graph, server
+
+        cache = self.workspace.parent / "catalog.json"
+        cache.mkdir()
+        with (
+            patch.object(graph, "catalog_store", return_value=cache),
+            patch.object(graph, "CATALOG", {}),
+        ):
+            result = asyncio.run(server.graph("catalog", query="UNI"))
+            again = asyncio.run(server.graph("catalog", query="UNI"))
+        self.assertEqual(result["definitions"], ["sbs::compositing::uniform"])
+        self.assertEqual(again, result)
+        launches = [call for call in self.calls() if call[0] == "Adobe Substance 3D Designer"]
+        self.assertEqual(len(launches), 1)
+
+    def test_bake_antialiasing_reaches_every_projecting_baker(self):
+        asyncio.run(operations.bake("meshes/low.fbx", "meshes/high.fbx", None,
+                                    ["normal", "world_normal"], "b",
+                                    OPTIONS | {"antialiasing": "4x4"}, 30))
+        normal, world = self.calls()
+        self.assertEqual(normal[normal.index("--projection.sampling_rate") + 1], "4x4")
+        self.assertNotIn("--projection.sampling_rate", world)
 
     def test_bake_low_only_cage_and_directx(self):
         options = OPTIONS | {"use_cage": True, "normal_format": "DirectX", "match_by_name": True}
@@ -329,6 +464,13 @@ class FakeCliTests(unittest.TestCase):
                                         OPTIONS, 1))
         self.assertFalse((self.workspace / "s").exists())
         self.assertFalse((self.workspace / "h").exists())
+
+    def test_the_bake_timeout_bounds_all_maps_together(self):
+        (self.workspace / "meshes/slow.fbx").write_text("fake-bake-slow")
+        with self.assertRaises(TimeoutError):
+            asyncio.run(operations.bake("meshes/slow.fbx", None, None,
+                                        ["normal", "curvature"], "slow", OPTIONS, 2))
+        self.assertFalse((self.workspace / "slow").exists())
 
 
 class TruncatedReportTests(unittest.TestCase):
@@ -378,10 +520,73 @@ class ServerTests(unittest.TestCase):
         from cavi_substance_mcp.designer.server import mcp
 
         tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
-        self.assertEqual(set(tools), {"designer_status", "material", "bake", "graph"})
+        self.assertEqual(set(tools), {
+            "designer_status", "material", "material_info", "bake", "graph",
+            "graph_inspect", "graph_catalog",
+        })
         self.assertTrue(tools["designer_status"].annotations.read_only_hint)
         actions = tools["material"].input_schema["properties"]["action"]["enum"]
         self.assertEqual(actions, ["info", "cook", "render", "pack"])
+
+    def test_bake_ray_distances_share_painter_bounds(self):
+        from cavi_substance_mcp.designer.server import mcp as designer
+        from cavi_substance_mcp.painter.server import mcp as painter
+
+        def limits(node):
+            if isinstance(node, list):
+                return set().union(*map(limits, node))
+            if not isinstance(node, dict):
+                return set()
+            own = {(node["minimum"], node["maximum"])} if "maximum" in node else set()
+            return own.union(*map(limits, node.values()))
+
+        def bounds(app, tool):
+            schema = next(t for t in asyncio.run(app.list_tools()) if t.name == tool).input_schema
+            return {key: limits(schema["properties"][key]) for key in ("max_frontal", "max_rear")}
+
+        self.assertEqual(bounds(designer, "bake"), bounds(painter, "bake"))
+    def test_render_schema_accepts_image_paths_toggles_and_width_height(self):
+        from cavi_substance_mcp.designer.server import mcp
+
+        tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+        Draft202012Validator(tools["material"].input_schema).validate({
+            "action": "render", "path": "m.sbsar", "directory": "r",
+            "values": {"enabled": True, "level": 0.5}, "images": {"mask": "maps/m.png"},
+            "resolution": [64, 32]})
+
+
+class StatusContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_status_resources_match_the_advertised_schema_over_stdio(self):
+        for installed in (True, False):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                bin_dir = install(root) if installed else root / "missing-bin"
+                params = StdioServerParameters(
+                    command=sys.executable,
+                    args=["-m", "cavi_substance_mcp.designer.server"],
+                    env=scrubbed_environment(DESIGNER, {
+                        ENV: str(bin_dir), "CAVI_SUBSTANCE_WORKSPACE": str(root),
+                    }),
+                )
+                async with stdio_client(params) as (r, w), ClientSession(r, w) as client:
+                    await client.initialize()
+                    tools = {t.name: t for t in (await client.list_tools()).tools}
+                    result = await client.call_tool("designer_status", {})
+                    self.assertFalse(result.is_error, result.content)
+                    body = result.structured_content
+                    schema = tools["designer_status"].output_schema
+                    self.assertLessEqual(body.keys(), schema["properties"].keys())
+                    Draft202012Validator(schema).validate(body)
+                    self.assertEqual(json.loads(result.content[0].text), body)
+                    self.assertEqual(body["available"], installed)
+                    self.assertEqual(body["package_count"], int(installed))
+                    self.assertEqual(body["templates"],
+                                     ["01_02_pbr_metallic_roughness"] if installed else [])
+                    if installed:
+                        self.assertTrue(Path(body["packages_dir"]).samefile(
+                            bin_dir.parent / "resources/packages"))
+                    else:
+                        self.assertIsNone(body["packages_dir"])
 
 
 if __name__ == "__main__":

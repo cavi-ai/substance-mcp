@@ -137,7 +137,8 @@ class TimeoutTests(unittest.TestCase):
         self.assertEqual(self.timeout_of("layer_edit"), 120.0)
 
     def test_save_and_export_keep_the_long_timeout(self):
-        for operation in ("save", "save_copy", "export_textures"):
+        for operation in ("save", "save_copy", "save_as", "save_template", "export_mesh",
+                          "update_resources", "export_textures"):
             self.assertEqual(self.timeout_of(operation), 600.0, operation)
 
     def test_other_calls_use_the_default_timeout(self):
@@ -146,6 +147,35 @@ class TimeoutTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bake_status_reports_busy_while_a_request_holds_the_gate(self):
+        with FakePainter() as painter, patch.dict(
+                os.environ, {"CAVI_PAINTER_PORT": str(painter.port)}):
+            gate = painter_client._gate(painter.port)
+            with gate.lock:
+                gate.operation = "export_textures"
+                try:
+                    reply = await asyncio.wait_for(server.mcp.call_tool("bake_status", {}), 2)
+                finally:
+                    gate.operation = None
+            result = reply.structured_content
+            self.assertTrue(result["connected"])
+            self.assertTrue(result["busy"])
+            self.assertIn("export_textures", result["reason"])
+            self.assertEqual(painter.total, 0)
+
+    async def test_inspection_and_capture_report_busy_as_connected(self):
+        cases = (
+            ("inspect", {"action": "texture_sets"}),
+            ("capture", {"texture_set": "Body", "directory": "capture", "kind": "viewport"}),
+        )
+        for tool, arguments in cases:
+            with self.subTest(tool=tool), patch.object(
+                    PainterClient, "call", side_effect=painter_client.PainterBusy("not sent")):
+                reply = await server.mcp.call_tool(tool, arguments)
+                self.assertEqual(reply.structured_content, {
+                    "connected": True, "busy": True, "reason": "not sent",
+                })
+
     async def test_every_painter_tool_is_a_coroutine(self):
         tools = await server.mcp.list_tools()
         self.assertTrue(tools)

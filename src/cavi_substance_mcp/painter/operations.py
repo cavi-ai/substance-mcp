@@ -5,7 +5,6 @@ import math
 import os
 import re
 import secrets
-import shutil
 import struct
 import tempfile
 import threading
@@ -24,6 +23,11 @@ try:
 except NameError:
     from . import native_brush
 
+try:
+    workspace_paths  # noqa: B018 -- bundled before operations in Painter
+except NameError:
+    from ..core import workspace as workspace_paths
+
 # Bump when Lease state or methods change. The version is part of the attribute name, so a
 # payload never reuses an object built from other code; a lease held under an older version
 # is not carried over and has to be claimed again.
@@ -31,7 +35,7 @@ LEASE_VERSION = 3
 LEASE_ATTR = f"_cavi_mcp_lease_v{LEASE_VERSION}"
 BREAK_IDLE_SECONDS = 300
 READ_ONLY = frozenset({"status", "texture_sets", "layer_stack", "export_presets", "shelf",
-                       "bake_settings", "bake_status"})
+                       "bake_settings", "bake_status", "parameters"})
 NORMAL_MAP_FORMATS = ("OpenGL", "DirectX")
 # v2 adds the stop handle and lost-end-event bookkeeping, which older callbacks never set.
 BAKE_ATTR = "_cavi_mcp_bake_v2"
@@ -51,7 +55,40 @@ BAKE_MAPS = {"normal": "Normal", "world_space_normal": "WorldSpaceNormal", "id":
              "bent_normals": "BentNormals"}
 SHELF_USAGES = {"smart_material": "SMART_MATERIAL", "smart_mask": "SMART_MASK",
                 "material": "BASE_MATERIAL", "generator": "GENERATOR", "texture": "TEXTURE",
-                "environment": "ENVIRONMENT", "brush": "BRUSH"}
+                "environment": "ENVIRONMENT", "brush": "BRUSH", "filter": "FILTER",
+                "color_lut": "COLOR_LUT"}
+MESH_FORMATS = ("fbx", "obj", "gltf", "usd", "dae", "ply")
+EFFECTS = ("levels", "filter", "anchor_point", "color_selection", "compare_mask")
+MASK_ONLY = {"smart_mask", "generator", "color_selection", "compare_mask"}
+EFFECT_KEYS = {
+    "levels": {"input_min", "input_max", "gamma", "output_min", "output_max", "clamp"},
+    "color_selection": {"colors", "tolerance", "hardness", "output_value", "background"},
+    "compare_mask": {"left_operand", "right_operand", "operation", "constant", "tolerance",
+                     "hardness"},
+}
+# parameters key -> (params field, layerstack enum)
+EFFECT_ENUMS = {"background": ("background_color", "ColorSelectionBackgroundColor"),
+                "left_operand": ("left_operand", "CompareMaskEffectOperand"),
+                "right_operand": ("right_operand", "CompareMaskEffectOperand"),
+                "operation": ("operation", "CompareMaskEffectOperation")}
+PROJECTION_MODES = ("UV", "Triplanar", "Planar")
+FILTERING_MODES = ("BilinearHQ", "BilinearSharp", "Nearest")
+UV_WRAP_MODES = ("RepeatNone", "RepeatHorizontally", "RepeatVertically", "Repeat")
+SHAPE_CROP_MODES = ("CroppedToShape", "ExtendsOutsideShape")
+SCALE_MODES = ("Factors", "CustomPhysicalSize")
+PROJECTION_FIELDS = {
+    "UV": {"filtering_mode", "uv_wrapping_mode", "uv_transformation"},
+    "Triplanar": {"filtering_mode", "shape_crop_mode", "hardness", "uv_transformation",
+                  "projection_3d"},
+    "Planar": {"filtering_mode", "uv_wrapping_mode", "shape_crop_mode", "uv_transformation",
+               "projection_3d"},
+}
+SYMMETRY_MODES = ("Mirror", "Radial")
+SYMMETRY_AXES = ("X", "Y", "Z")
+SYMMETRY_3D = {"Triplanar", "Planar"}
+MIRROR_SYMMETRY_FIELDS = {"axis", "flip_u", "flip_v", "axis_position"}
+RADIAL_SYMMETRY_FIELDS = MIRROR_SYMMETRY_FIELDS | {"count", "angle_span"}
+UV_TRANSFORM_FIELDS = {"scale_mode", "scale", "rotation", "offset"}
 ANTIALIASING = ("none", "2x2", "4x4", "8x8")
 MAX_DEPTH = 8
 SBSAR_LIMIT = 512 * 1024 * 1024
@@ -212,54 +249,60 @@ def unit_value(value):
     return float(value)
 
 
-def export_destination(workspace: Path, name: str) -> Path:
-    root = workspace.expanduser().resolve(strict=True)
-    if "\x00" in str(name):
-        raise ValueError("Output must remain inside the workspace")
-    path = (root / name).resolve()
-    if path == root or not path.is_relative_to(root):
-        raise ValueError("Output must remain inside the workspace")
-    if path.exists():
-        raise FileExistsError("Output directory already exists; choose a new directory")
-    if not path.parent.is_dir():
-        raise ValueError("Output parent directory must exist")
-    return path
+TEXTURE_KINDS = {".png": "PNG", ".exr": "EXR", ".tif": "TIFF", ".tiff": "TIFF"}
+TEXTURE_LIMIT = 1024 ** 3
 
 
-def input_file(workspace: Path, name: str, extensions: set[str]) -> Path:
-    root = workspace.expanduser().resolve(strict=True)
-    if "\x00" in str(name):
-        raise ValueError("Input must be a supported file inside the workspace")
-    path = (root / name).resolve(strict=True)
-    if not path.is_relative_to(root) or not path.is_file() or path.suffix.lower() not in extensions:
-        raise ValueError("Input must be a supported file inside the workspace")
-    return path
+def color_texture(workspace, name, folder):
+    """Copy a PNG, EXR or TIFF into folder; return its receipt, the copy and whether it is float."""
+    path = workspace_paths.input_file(workspace, name, set(TEXTURE_KINDS))
+    kind = TEXTURE_KINDS[path.suffix.lower()]
+    copy = folder / ("color" + path.suffix.lower())
+    digest, size = hashlib.sha256(), 0
+    with path.open("rb") as source, copy.open("xb") as target:
+        while chunk := source.read(1 << 20):
+            size += len(chunk)
+            if size > TEXTURE_LIMIT:
+                raise ValueError(f"{kind} exceeds 1 GiB")
+            digest.update(chunk)
+            target.write(chunk)
+    # Read the private copy so the header matches the bytes Painter imports.
+    with copy.open("rb") as stream:
+        try:
+            width, height, linear = image_header(stream, kind)
+        except (KeyError, IndexError, ValueError, struct.error):
+            raise ValueError(f"Expected a {kind} color texture") from None
+    if not 1 <= width <= 8192 or not 1 <= height <= 8192:
+        raise ValueError(f"{kind} dimensions must be 1 to 8192 pixels")
+    return ({"path": str(path), "width": width, "height": height,
+             "sha256": digest.hexdigest()}, copy, linear)
 
 
-def color_texture(workspace, name):
-    path = input_file(workspace, name, {".png"})
-    with path.open("rb") as stream:
-        data = stream.read(16 * 1024 * 1024 + 1)
-    if len(data) > 16 * 1024 * 1024:
-        raise ValueError("PNG exceeds 16 MiB")
-    if len(data) < 29 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\0\0\0\rIHDR":
-        raise ValueError("Expected a PNG color texture")
-    width, height = struct.unpack(">II", data[16:24])
-    if not 1 <= width <= 4096 or not 1 <= height <= 4096:
-        raise ValueError("PNG dimensions must be 1 to 4096 pixels")
-    return {"path": str(path), "width": width, "height": height,
-            "sha256": hashlib.sha256(data).hexdigest()}, data
-
-
-def remove_tree(path):
-    shutil.rmtree(path, ignore_errors=True)
-    if not path.exists():
-        return []
-    try:
-        left = sorted((str(item) for item in path.rglob("*")), reverse=True)
-    except OSError:
-        left = []
-    return [*left, str(path)]
+def image_header(stream, kind):
+    """Width, height and float samples from a PNG IHDR, EXR dataWindow or TIFF first IFD."""
+    head = stream.read(1 << 16)
+    if kind == "PNG" and head[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR":
+        return (*struct.unpack(">II", head[16:24]), False)
+    if kind == "EXR" and head[:4] == b"\x76\x2f\x31\x01":
+        at = 8
+        while head[at]:
+            name_end = head.index(b"\0", at)
+            value = head.index(b"\0", name_end + 1) + 5
+            size = struct.unpack_from("<i", head, value - 4)[0]
+            if head[at:name_end] == b"dataWindow" and size == 16:
+                x0, y0, x1, y1 = struct.unpack_from("<4i", head, value)
+                return x1 - x0 + 1, y1 - y0 + 1, True
+            at = value + size
+    if kind == "TIFF" and head[:4] in (b"II*\0", b"MM\0*"):
+        order = "<" if head[:2] == b"II" else ">"
+        stream.seek(struct.unpack_from(order + "I", head, 4)[0])
+        tags = {}
+        for _ in range(min(struct.unpack(order + "H", stream.read(2))[0], 1024)):
+            tag, field, _count, value = struct.unpack(order + "HHI4s", stream.read(12))
+            tags[tag] = struct.unpack_from(order + ("H" if field == 3 else "I"), value)[0]
+        # 256 ImageWidth, 257 ImageLength, 339 SampleFormat (3 = IEEE float).
+        return tags[256], tags[257], tags.get(339) == 3
+    raise ValueError(kind)
 
 
 @contextmanager
@@ -276,7 +319,7 @@ def new_output_directory(folder):
     except BaseException as exc:
         if (folder / receipts.MANIFEST).exists():
             raise
-        left = remove_tree(folder)
+        left = workspace_paths.remove_tree(folder)
         if not isinstance(exc, Exception):
             raise
         note = (f"could not remove the incomplete output: {', '.join(left)}" if left
@@ -376,46 +419,7 @@ def subtree(layerstack, node):
     return found
 
 
-def bake_state(module):
-    state = shared(module, BAKE_ATTR)
-    if not state.get("connected"):
-        from substance_painter import event
 
-        def ended(evt, state=state):
-            state.update(running=False, status=getattr(evt.status, "name", str(evt.status)),
-                         ended=time.monotonic(), stop=None)
-
-        def progress(evt, state=state):
-            state.update(progress=float(evt.progress), progress_at=time.monotonic())
-
-        event.DISPATCHER.connect_strong(event.BakingProcessEnded, ended)
-        event.DISPATCHER.connect_strong(event.BakingProcessProgress, progress)
-        state.update(connected=True, running=False, status=None)
-    return state
-
-
-def reconcile_bake(state, busy):
-    """True while a bake is running; clears one whose end event was lost.
-
-    Painter reporting idle, with no progress since, for BAKE_GRACE_SECONDS means the bake
-    is over even though BakingProcessEnded never reached us.
-    """
-    if not state.get("running"):
-        return False
-    now = time.monotonic()
-    if busy:
-        state["busy_at"] = now
-        return True
-    latest = max(state.get(key) or 0.0 for key in ("started", "busy_at", "progress_at"))
-    if now - latest < BAKE_GRACE_SECONDS:
-        return True
-    state.update(running=False, status="Unknown", reconciled=True, ended=now, stop=None)
-    return False
-
-
-def baking_now(module, project):
-    state = vars(module).get(BAKE_ATTR) or {}
-    return bool(state.get("running")) and reconcile_bake(state, project.is_busy())
 
 
 def execute(operation: str, params: dict, workspace: str) -> dict:
@@ -450,212 +454,93 @@ def dispatch(operation: str, params: dict, workspace: str) -> dict:
         return _execute(operation, params, workspace)
 
 
-def _status(operation, params, workspace, root):
-    import substance_painter
-    from substance_painter import project
-
-    opened = project.is_open()
-    busy = project.is_busy()
-    reload = vars(substance_painter).get(RELOAD_ATTR) or {}
-    bake = vars(substance_painter).get(BAKE_ATTR) or {}
-    return {
-        "connected": True,
-        "api_version": str(substance_painter.__version__),
-        "open": opened,
-        "file": project.file_path() if opened else None,
-        "needs_saving": project.needs_saving() if opened else False,
-        "busy": busy,
-        "edition_state": bool(project.is_in_edition_state()) if opened else False,
-        "baking": bool(bake.get("running")) and reconcile_bake(bake, busy),
-        "mesh_reload": {key: reload.get(key) for key in ("pending", "status", "path")}
-        if reload else None,
-        "workspace": str(Path(workspace)),
-        "workspace_exists": Path(workspace).is_dir(),
-    }
 
 
-def _open_or_create(operation, params, workspace, root):
-    import substance_painter
-    from substance_painter import project
-
-    if project.is_open():
-        raise RuntimeError("A project is already open; close it in Painter before replacing it")
-    # A mesh reload result describes the previous project.
-    vars(substance_painter).pop(RELOAD_ATTR, None)
-    if operation == "open_project":
-        path = input_file(root(), required(params, "path"), {".spp"})
-        project.open(str(path))
-        return {"requested": operation, "path": str(path), "loading_may_be_pending": True}
-    path = input_file(root(), required(params, "path"), MESH_EXTENSIONS)
-    normal = params.get("normal_map_format", "OpenGL")
-    if normal not in NORMAL_MAP_FORMATS:
-        raise ValueError("normal_map_format must be OpenGL or DirectX")
-    resolution = texture_resolution(params.get("default_texture_resolution"))
-    udim = flag(params, "udim", False)
-    per_fragment = flag(params, "tangent_space_per_fragment", False)
-    template = params.get("template")
-    template = None if template is None else input_file(root(), template, {".spt"})
-    settings = project.Settings(
-        normal_map_format=getattr(project.NormalMapFormat, normal),
-        default_texture_resolution=resolution,
-        project_workflow=project.ProjectWorkflow.UVTile if udim else None,
-        tangent_space_mode=project.TangentSpace.PerFragment if per_fragment else None,
-    )
-    project.create(mesh_file_path=str(path), settings=settings,
-                   template_file_path=None if template is None else str(template))
-    return {"requested": operation, "path": str(path), "loading_may_be_pending": True,
-            "normal_map_format": normal, "default_texture_resolution": resolution,
-            "udim": udim, "tangent_space_per_fragment": per_fragment,
-            "template": None if template is None else str(template)}
 
 
-def _close(operation, params, workspace, root):
-    import substance_painter
-    from substance_painter import project
-
-    if not project.is_open():
-        return {"closed": True, "already_closed": True}
-    if project.is_busy():
-        raise RuntimeError("Painter must be idle before closing a project")
-    if project.file_path() != required(params, "expected_file", (str, type(None))):
-        raise RuntimeError("The open project changed; inspect status before closing it")
-    discard = params.get("discard_unsaved", False)
-    if type(discard) is not bool:
-        raise ValueError("discard_unsaved must be a boolean")
-    if project.needs_saving() and not discard:
-        raise RuntimeError("Project has unsaved changes; save it or explicitly discard them")
-    project.close()
-    vars(substance_painter).pop(RELOAD_ATTR, None)
-    return {"closed": not project.is_open()}
 
 
-def _reload_mesh(operation, params, workspace, root):
-    import substance_painter
-    from substance_painter import project
+def assign_mesh_maps(texture_set, maps, root):
+    """Import workspace images (e.g. Designer bakes) and bind them as mesh maps, all or none."""
+    from substance_painter import resource, textureset
 
-    path = input_file(root(), required(params, "path"), MESH_EXTENSIONS)
-    preserve = flag(params, "preserve_strokes", True)
-    state = shared(substance_painter, RELOAD_ATTR)
-
-    def loaded(status, state=state):
-        state.update(pending=False, status=getattr(status, "name", str(status)))
-
-    state.update(pending=True, status=None, path=str(path))
+    folder = Path(tempfile.mkdtemp(prefix=".cavi-meshmap-", dir=root()))
+    imported, previous = [], {}
     try:
-        project.reload_mesh(str(path), project.MeshReloadingSettings(preserve_strokes=preserve),
-                            loaded)
-    except Exception:
-        state.update(pending=False, status="NOT_STARTED")
-        raise
-    return {"requested": operation, "path": str(path), "preserve_strokes": preserve,
-            "loading_may_be_pending": True,
-            "next": "project wait_ready, then painter_status mesh_reload"}
-
-
-def _texture_sets(operation, params, workspace, root):
-    from substance_painter import textureset
-
-    sets = []
-    for item in textureset.all_texture_sets():
-        resolution = item.get_resolution()
-        sets.append({
-            "name": item.name(),
-            "resolution": {"width": resolution.width, "height": resolution.height},
-            "uv_tiles": [[tile.u, tile.v] for tile in item.all_uv_tiles()]
-            if item.has_uv_tiles() else None,
-            "channels": {
-                channel.name: value.format().name for channel, value
-                in textureset.Stack.from_name(item.name()).all_channels().items()
-            },
-        })
-    return {"texture_sets": sets}
-
-
-def _texture_set_settings(operation, params, workspace, root):
-    from substance_painter import textureset
-
-    stack = textureset.Stack.from_name(required(params, 'texture_set'))
-    channels = stack.all_channels()
-    formats = params.get('channel_formats') or {}
-    if not isinstance(formats, dict) or len(formats) > 64:
-        raise ValueError('channel_formats must be a channel-name to format map')
-    resolved = []
-    for name, value in formats.items():
-        channel_type = getattr(textureset.ChannelType, name, None)
-        channel_format = getattr(textureset.ChannelFormat, value, None)
-        if channel_type not in channels or channel_format is None:
-            raise ValueError(f'Unknown channel or format: {name}={value}')
-        if channels[channel_type].is_color() != (value.startswith('RGB') or value == 'sRGB8'):
-            raise ValueError(f'Format does not match channel components: {name}={value}')
-        resolved.append((channels[channel_type], channel_format))
-    resolution = texture_resolution(params.get('resolution'))
-    before = _texture_sets(operation, params, workspace, root)
-    try:
-        for channel, channel_format in resolved:
-            channel.edit(channel_format)
-        if resolution is not None:
-            stack.material().set_resolution(textureset.Resolution(resolution, resolution))
+        try:
+            for label, name in maps.items():
+                (folder / label).mkdir()
+                copy = color_texture(root(), name, folder / label)[1]
+                imported.append((label, resource.import_project_resource(
+                    str(copy), resource.Usage.TEXTURE, name=f"cavi_{label}_{uuid.uuid4().hex}"
+                ).identifier()))
+        finally:
+            left = workspace_paths.remove_tree(folder)
+        for label, identifier in imported:
+            usage = getattr(textureset.MeshMapUsage, BAKE_MAPS[label])
+            old = texture_set.get_mesh_map_resource(usage)
+            texture_set.set_mesh_map_resource(usage, identifier)
+            previous[usage] = old
     except Exception as exc:
-        raise RuntimeError(f'Texture settings may be partially applied: {exc}; '
-                           'inspect before retry') from exc
-    return {**_texture_sets(operation, params, workspace, root), 'before': before['texture_sets']}
+        restored = "previous mesh maps restored"
+        for usage, old in reversed(previous.items()):
+            try:
+                texture_set.set_mesh_map_resource(usage, old)
+            except Exception as restore_error:  # noqa: BLE001 -- report native partial effects
+                restored = f"restoring {usage.name} failed ({restore_error}); inspect mesh maps"
+        kept = ", ".join(identifier.url() for _, identifier in imported)
+        raise RuntimeError(
+            f"Mesh maps failed ({type(exc).__name__}: {exc}); {restored}"
+            + (f"; imported resources {kept} kept (no Painter API removes them)" if kept else "")
+            + (f"; could not remove {', '.join(left)}" if left else "")) from exc
 
 
-def _initialize_channels(operation, params, workspace, root):
-    from substance_painter import textureset
-
-    for stack in (s for material in textureset.all_texture_sets() for s in material.all_stacks()):
-        for channel in stack.all_channels().values():
-            if channel.bit_depth() < 16:
-                fmt = ('RGB' if channel.is_color() else 'L') + '16'
-                channel.edit(getattr(textureset.ChannelFormat, fmt))
-    return _texture_sets(operation, params, workspace, root)
 
 
-def _export_presets(operation, params, workspace, root):
-    from substance_painter import export
-
-    return {"presets": [{"name": item.name, "url": item.url}
-                        for item in export.list_predefined_export_presets()]}
 
 
-def _save(operation, params, workspace, root):
-    from substance_painter import project
-
-    path = project.file_path()
-    if not path:
-        raise RuntimeError("Project was never saved; use save_copy or save it in Painter")
-    if not Path(path).resolve().is_relative_to(root()):
-        raise RuntimeError("Project file is outside the workspace; save it in Painter")
-    project.save()
-    return {"saved": True, "file": project.file_path(), "needs_saving": project.needs_saving()}
 
 
-def _save_copy(operation, params, workspace, root):
-    from substance_painter import project
-
-    folder = export_destination(root(), required(params, "directory"))
-    started = time.monotonic()
-    with new_output_directory(folder):
-        path = folder / "project.spp"
-        project.save_as_copy(str(path), project.ProjectSaveMode.Full)
-        if not path.is_file() or path.stat().st_size == 0:
-            raise RuntimeError("Painter did not produce a saved project copy")
-        manifest = receipts.build(
-            "painter", "save_copy", root(), outputs=[path],
-            parameters={"directory": required(params, "directory")},
-            seconds=time.monotonic() - started, version=_painter_version(),
-        )
-        manifest_path = receipts.write(folder, manifest)
-    return {"path": str(path), "bytes": path.stat().st_size, "manifest": str(manifest_path)}
 
 
-def _cancel_bake(operation, params, workspace, root):
-    import substance_painter
-    from substance_painter import project
 
-    return _bake_cancel(substance_painter, project)
+def replace_resources(resource, pairs):
+    """Swap resources project-wide in one native operation; nothing changes on error."""
+    if not pairs:
+        return
+    result = resource.replace_project_resources(pairs)
+    if result.status != resource.UpdateProjectStatus.SUCCESS:
+        raise RuntimeError("Nothing replaced: " + "; ".join(
+            f"{error.old_resource_id.url()}: {', '.join(error.details)}"
+            for error in result.errors))
 
+
+
+DISPLAY_SETTERS = {"environment": "set_environment_resource",
+                   "color_lut": "set_color_lut_resource", "tone_mapping": "set_tone_mapping"}
+
+
+def display_state(display):
+    try:
+        tone = display.get_tone_mapping()
+    except RuntimeError:  # color-managed projects have no tone mapping
+        tone = None
+    return {"environment": display.get_environment_resource(),
+            "color_lut": display.get_color_lut_resource(), "tone_mapping": tone}
+
+
+
+
+_SIBLINGS = (
+    "operations_project.py",
+    "operations_export.py",
+    "operations_layers.py",
+    "operations_bake.py",
+)
+if __package__:
+    for _sibling in _SIBLINGS:
+        _path = Path(__file__).with_name(_sibling)
+        exec(compile(_path.read_text(encoding="utf-8"), _sibling, "exec"), globals())
 
 # Operations that run in any Painter state, and those that need an open, idle project.
 _ANY_STATE = {
@@ -675,6 +560,8 @@ _OPEN_AND_IDLE = {
     "layer_edit": lambda op, params, ws, root: _layer_edit(params, root),
     "bake": lambda op, params, ws, root: _bake(params, root),
     "bake_settings": lambda op, params, ws, root: _bake_settings(params),
+    "parameters": lambda op, params, ws, root: _parameters(params),
+    "capture": lambda op, params, ws, root: _capture(params, root),
     "reload_mesh": _reload_mesh,
     "texture_sets": _texture_sets,
     "texture_set_settings": _texture_set_settings,
@@ -682,6 +569,11 @@ _OPEN_AND_IDLE = {
     "export_presets": _export_presets,
     "save": _save,
     "save_copy": _save_copy,
+    "save_as": _save_as,
+    "save_template": _save_template,
+    "export_mesh": _export_mesh,
+    "update_resources": _update_resources,
+    "display": _display,
     "export_textures": lambda op, params, ws, root: _export(params, root),
 }
 
@@ -715,99 +607,8 @@ def texture_sets_named(textureset, names):
     return [known[name] for name in names]
 
 
-def map_source(value):
-    if type(value) in (int, float) or (isinstance(value, str) and re.fullmatch(
-            r"\s*[0-9.]+\s*", value)):
-        number = float(value)
-        if number not in (0.0, 1.0):
-            raise ValueError("Painter export supports only the constants 0 and 1")
-        return "defaultMap", "white" if number else "black", False
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("Channel sources must be a map name, 1-<map> or 0/1")
-    text = value.strip().lower()
-    if text.startswith("1-"):
-        if text[2:].strip() == "roughness":
-            return "virtualMap", "Glossiness", False
-        raise ValueError(f"Painter export cannot invert {value[2:].strip()}; only 1-roughness "
-                         "(Glossiness) is supported")
-    if text in DOCUMENT_MAPS:
-        return ("documentMap", *DOCUMENT_MAPS[text])
-    if text in MESH_MAPS:
-        return "meshMap", text, MESH_MAPS[text]
-    if text in VIRTUAL_MAPS:
-        return ("virtualMap", *VIRTUAL_MAPS[text])
-    raise ValueError(f"Unknown map source {value}")
 
 
-def bit_depth(value):
-    if value is None:
-        return None
-    text = str(value) if type(value) is int else value
-    if text not in {"8", "16", "16f", "32f"}:
-        raise ValueError("bit_depth must be 8, 16, 16f or 32f")
-    return text
-
-
-def file_format(value, depth):
-    if value is None:
-        return None
-    if value not in EXPORT_FORMATS:
-        raise ValueError(f"file_format must be one of {', '.join(EXPORT_FORMATS)}")
-    if depth is not None and depth not in EXPORT_FORMATS[value]:
-        raise ValueError(f"{value} supports bit depths {', '.join(EXPORT_FORMATS[value])}")
-    return value
-
-
-def export_maps(specs, default_format, default_depth):
-    if not isinstance(specs, list) or not 1 <= len(specs) <= 16:
-        raise ValueError("maps must list 1 to 16 output maps")
-    maps, names = [], set()
-    for spec in specs:
-        if not isinstance(spec, dict) or not set(spec) <= {"name", "format", "bit_depth",
-                                                           "channels"}:
-            raise ValueError("Each map needs name and channels, optionally format and bit_depth")
-        name = spec.get("name")
-        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_\-.()$]{1,128}", name)
-                or name.startswith(".") or ".." in name
-                or not set(re.findall(r"\$[A-Za-z]*", name)) <= NAME_TOKENS):
-            raise ValueError(f"Invalid map name {name!r}; use letters, digits, _-.() and "
-                             f"{', '.join(sorted(NAME_TOKENS))}")
-        if name in names:
-            raise ValueError(f"Duplicate map name {name}")
-        names.add(name)
-        depth = bit_depth(spec.get("bit_depth")) or default_depth
-        fmt = spec.get("format") or default_format or "png"
-        if depth is None:
-            depth = "16f" if fmt == "exr" else "16"
-            if fmt in EXPORT_FORMATS and depth not in EXPORT_FORMATS[fmt]:
-                raise ValueError(f"{fmt} requires an explicit bit_depth; use PNG/TIFF/EXR "
-                                 "to retain high precision")
-        file_format(fmt, depth)
-        channels = spec.get("channels")
-        if not isinstance(channels, dict) or not channels:
-            raise ValueError(f"Map {name} needs channels")
-        entries, targets = [], []
-        for key, value in channels.items():
-            if key not in {"R", "G", "B", "A", "RGB", "L"}:
-                raise ValueError("Channel keys must be R, G, B, A, RGB or L")
-            kind, source, color = map_source(value)
-            for target in (["R", "G", "B"] if key == "RGB" else [key]):
-                if target in targets:
-                    raise ValueError(f"Map {name} writes {target} twice")
-                targets.append(target)
-                if kind == "defaultMap":
-                    channel = "R"
-                elif color and target in {"R", "G", "B"}:
-                    channel = target
-                else:
-                    channel = "L"
-                entries.append({"destChannel": target, "srcChannel": channel,
-                                "srcMapType": kind, "srcMapName": source})
-        if set(targets) - {"A"} not in ({"R", "G", "B"}, {"L"}):
-            raise ValueError(f"Map {name} must write R, G and B, or L, plus optional A")
-        maps.append({"fileName": name, "channels": entries,
-                     "parameters": {"fileFormat": fmt, "bitDepth": depth, "dithering": False}})
-    return maps
 
 
 def snapshot_sbsar(path: Path, folder: Path | None = None):
@@ -850,7 +651,7 @@ def _receipt_source(path: Path, root: Path, manifest_name, expected,
         expected = expected.lower()
     manifest_path = None
     if manifest_name is not None:
-        manifest_path = input_file(root, manifest_name, {".json"})
+        manifest_path = workspace_paths.input_file(root, manifest_name, {".json"})
     if entry is None:
         entry, _ = _sbsar_entry(path, root)
     if expected is not None and entry["sha256"] != expected:
@@ -874,7 +675,7 @@ def _receipt_provenance(manifest_name, file_name, root: Path) -> list[dict]:
         raise ValueError("source_manifest and source_file must be provided together")
     if manifest_name is None:
         return []
-    source = input_file(root, file_name, {".sbsar"})
+    source = workspace_paths.input_file(root, file_name, {".sbsar"})
     entry, manifest_path = _receipt_source(source, root, manifest_name, None)
     return [{"manifest": receipts.record(manifest_path, root), "file": entry}]
 
@@ -887,110 +688,6 @@ def _painter_version():
     except Exception:  # noqa: BLE001 -- optional native attribute
         return None
 
-
-def _export(params, root):
-    from substance_painter import export, project, textureset
-
-    started = time.monotonic()
-    folder = export_destination(root(), required(params, "directory"))
-    provenance = _receipt_provenance(
-        params.get("source_manifest"), params.get("source_file"), root()
-    )
-    preset, specs = params.get("preset"), params.get("maps")
-    if (preset is None) == (specs is None):
-        raise ValueError("Pass exactly one of preset or maps")
-    depth = bit_depth(params.get("bit_depth"))
-    fmt = file_format(params.get("file_format"), depth)
-    padding = params.get("padding", "infinite")
-    if padding not in PADDING:
-        raise ValueError(f"padding must be one of {', '.join(PADDING)}")
-    dilation = params.get("dilation_distance")
-    if dilation is not None and (type(dilation) is not int or not 0 <= dilation <= 256):
-        raise ValueError("dilation_distance must be an integer from 0 to 256")
-    if dilation is not None and padding not in DILATED_PADDING:
-        raise ValueError(f"dilation_distance needs padding {', '.join(DILATED_PADDING)}")
-    rule = {"paddingAlgorithm": padding}
-    if padding in DILATED_PADDING:
-        rule["dilationDistance"] = 16 if dilation is None else dilation
-    if params.get("resolution") is not None:
-        rule["sizeLog2"] = power_of_two(params["resolution"], "resolution", 128, 8192)
-    sets = texture_sets_named(textureset, names_list(params, "texture_sets"))
-    tiles = params.get("udim_tiles")
-    if tiles is not None:
-        if (not isinstance(tiles, list) or not 1 <= len(tiles) <= 100 or any(
-                not isinstance(tile, list) or len(tile) != 2
-                or any(type(c) is not int or not 0 <= c <= 99 for c in tile) for tile in tiles)):
-            raise ValueError("udim_tiles must list 1 to 100 [u, v] integer pairs")
-        for item in sets:
-            available = ({(tile.u, tile.v) for tile in item.all_uv_tiles()}
-                         if item.has_uv_tiles() else set())
-            if not {tuple(tile) for tile in tiles} <= available:
-                raise ValueError(f"Texture Set {item.name()} lacks some requested UV tiles")
-    config = {
-        "exportShaderParams": False,
-        "exportPath": str(folder),
-        "exportList": [{"rootPath": item.name(), **({"filter": {"uvTiles": tiles}} if tiles
-                                                    else {})} for item in sets],
-        "exportParameters": [{"parameters": rule}],
-    }
-    if specs is None:
-        presets = {item.url for item in export.list_predefined_export_presets()}
-        if preset not in presets:
-            raise ValueError("Choose a predefined preset URL returned by export_presets")
-        config["defaultExportPreset"] = preset
-        if fmt:
-            rule["fileFormat"] = fmt
-        if depth:
-            rule["bitDepth"] = depth
-    else:
-        config["defaultExportPreset"] = CUSTOM_PRESET
-        config["exportPresets"] = [{"name": CUSTOM_PRESET,
-                                    "maps": export_maps(specs, fmt, depth)}]
-    planned = export.list_project_textures(config)
-    files = [Path(path).resolve() for paths in planned.values() for path in paths]
-    if not files or any(
-        not path.is_relative_to(folder) or path == folder or path.exists() for path in files
-    ):
-        raise ValueError("Preset produced empty, existing, or out-of-directory output paths")
-    if flag(params, "dry_run", True):
-        return {"dry_run": True, "files": [str(path) for path in files],
-                "provenance": provenance}
-    with new_output_directory(folder):
-        result = export.export_project_textures(config)
-        actual = [Path(path).resolve() for paths in result.textures.values() for path in paths]
-        if result.status != export.ExportStatus.Success:
-            raise RuntimeError(f"Export status: {result.status.name}; {result.message}.")
-        if not actual or any(
-            not path.is_relative_to(folder) or not path.is_file() or path.stat().st_size == 0
-            for path in actual
-        ):
-            raise RuntimeError("Export output does not match the requested directory")
-        inputs = []
-        try:
-            file_path = project.file_path()
-        except Exception:  # noqa: BLE001 -- unsaved or unavailable project path
-            file_path = None
-        if file_path and Path(file_path).resolve().is_relative_to(root()):
-            inputs.append(Path(file_path))
-        manifest = receipts.build(
-            "painter", "export", root(), inputs=inputs, outputs=actual,
-            parameters={"preset": preset, "maps": specs,
-                        "texture_sets": [item.name() for item in sets],
-                        "resolution": params.get("resolution"), "file_format": fmt,
-                        "bit_depth": depth, "padding": padding,
-                        "dilation_distance": dilation, "udim_tiles": tiles},
-            seconds=time.monotonic() - started, version=_painter_version(),
-            provenance=provenance,
-        )
-        manifest_path = receipts.write(folder, manifest)
-    return {
-        "dry_run": False,
-        "status": result.status.name,
-        "files": [str(path) for path in actual],
-        "omitted_files": sorted(str(path) for path in set(files) - set(actual)),
-        "provenance": provenance,
-        "manifest": str(manifest_path),
-    }
 
 
 def _shelf(params):
@@ -1192,6 +889,7 @@ def describe(node, context, depth):
                         "opacity": readable(lambda c=channel: node.get_opacity(c))}
                 for label, channel in context["channels"]}
     if isinstance(node, (layerstack.FillLayerNode, layerstack.FillEffectNode)):
+        item["projection_mode"] = readable(lambda: node.get_projection_mode().name)
         mode = node.source_mode
         item["source_mode"] = getattr(mode, "name", None)
         if mode == source.SourceMode.Split:
@@ -1243,559 +941,130 @@ def walk(nodes, context, depth):
     return items
 
 
-def _layers(operation, params, root):
-    import substance_painter
-    from substance_painter import colormanagement, layerstack, source, textureset
-
-    stack = textureset.Stack.from_name(required(params, "texture_set"))
-    if operation == "layer_stack":
-        context = {"layerstack": layerstack, "source": source, "count": 0, "truncated": False,
-                   "channels": [(channel_label(c), c) for c in stack.all_channels()]}
-        layers = walk(layerstack.get_root_layer_nodes(stack), context, 1)
-        return {"layers": layers, "node_count": context["count"],
-                "truncated": context["truncated"]}
-    position, siblings = insert_position(layerstack, stack, params)
-    name = new_name(params, siblings)
-    color = params.get("base_color", [1, 1, 1])
-    if not isinstance(color, (list, tuple)) or len(color) != 3:
-        raise ValueError("Base color must contain three values between 0 and 1")
-    color = [unit_value(value) for value in color]
-    roughness = unit_value(params.get("roughness", 0.5))
-    metallic = unit_value(params.get("metallic", 0.0))
-    channels = textureset.ChannelType
-    active = {channels.BaseColor, channels.Roughness, channels.Metallic}
-    if not active.issubset(stack.all_channels()):
-        raise ValueError("Texture Set must have BaseColor, Roughness and Metallic channels")
-    values = params.get("values") or {}
-    if not isinstance(values, dict) or set(values) & {"base_color", "roughness", "metallic"}:
-        raise ValueError("values sets extra channels; use base_color, roughness and metallic")
-    extra = {channel_type(textureset, stack, label): value for label, value in values.items()}
-    extra = {channel: uniform_color(colormanagement, stack, channel, value)
-             for channel, value in extra.items()}
-    bitmap, imported, leftovers = None, None, []
-    if operation == "create_texture_fill":
-        from substance_painter import resource
-
-        bitmap, payload = color_texture(root(), required(params, "base_color_texture"))
-        folder = Path(tempfile.mkdtemp(prefix=".cavi-bitmap-", dir=root()))
-        try:
-            snapshot = folder / "color.png"
-            snapshot.write_bytes(payload)
-            imported = resource.import_project_resource(
-                str(snapshot), resource.Usage.TEXTURE, name="cavi_color_" + uuid.uuid4().hex
-            ).identifier()
-        except Exception as exc:
-            left = remove_tree(folder)
-            note = f"; could not remove: {', '.join(left)}" if left else ""
-            raise RuntimeError(
-                f"Texture import failed ({type(exc).__name__}: {exc}){note}") from exc
-        # Painter embeds the bitmap on import.
-        leftovers = remove_tree(folder)
-    node = None
-    try:
-        with layerstack.ScopedModification(f"Create fill layer {name}"):
-            node = layerstack.insert_fill(position)
-            node.set_name(name)
-            node.active_channels = active | set(extra)
-            for channel, value in [(channels.Roughness, roughness), (channels.Metallic, metallic)]:
-                node.set_source(channel, colormanagement.Color(
-                    value, value, value, colormanagement.GenericColorSpace.Raw))
-            for channel, value in extra.items():
-                node.set_source(channel, value)
-            # Bind color last: Painter 12.2 otherwise exposes the most recent
-            # scalar channel's data color spaces for the bitmap source.
-            if imported:
-                bound = node.set_source(channels.BaseColor, imported)
-                bound.set_color_space(colormanagement.GenericColorSpace.sRGB)
-            else:
-                node.set_source(channels.BaseColor, colormanagement.Color(
-                    *color, colormanagement.GenericColorSpace.sRGB))
-    except Exception as exc:
-        cleanup = "no layer created"
-        if node is not None:
-            try:
-                with layerstack.ScopedModification("Remove failed fill"):
-                    layerstack.delete_node(node)
-                cleanup = "new layer removed"
-            except Exception as cleanup_error:  # noqa: BLE001 -- preserve native partial-effect details
-                cleanup = f"layer cleanup failed ({cleanup_error}); inspect the layer stack"
-        if imported:
-            left = remove_tree(Path(leftovers[-1])) if leftovers else []
-            kept = [f"imported resource {imported.url()} (no Painter API removes it)", *left]
-            raise RuntimeError(
-                f"Texture fill failed ({type(exc).__name__}: {exc}); {cleanup}; "
-                f"temporary files {'kept' if left else 'removed'}. "
-                f"Could not remove: {', '.join(kept)}. Inspect before retrying."
-            ) from exc
-        if node is not None and cleanup.startswith("layer cleanup failed"):
-            raise RuntimeError(f"Fill failed ({exc}); {cleanup}") from exc
-        raise
-    remember(substance_painter, params, [node.uid()])
-    extras = {channel_label(channel): list(node.get_source(channel).get_color().value)
-              for channel in extra}
-    if bitmap:
-        result = {"name": node.get_name(), "uid": node.uid(), "texture_set": params["texture_set"],
-                  "base_color_texture": bitmap, "resource_url": imported.url(),
-                  "color_space": "sRGB", "roughness": roughness, "metallic": metallic}
-        if extras:
-            result["values"] = extras
-        if leftovers:
-            result["cleanup_failed"] = leftovers
-        return result
-    result = {
-        "name": node.get_name(), "uid": node.uid(), "texture_set": params["texture_set"],
-        "base_color": list(node.get_source(channels.BaseColor).get_color().value),
-        "roughness": node.get_source(channels.Roughness).get_color().value[0],
-        "metallic": node.get_source(channels.Metallic).get_color().value[0],
-    }
-    if extras:
-        result["values"] = extras
-    return result
 
 
-def _brush(params, root):
-    import substance_painter
-    from substance_painter import layerstack, project, textureset, ui
-
-    def require_lease():
-        identity = hashlib.sha256(repr((os.getpid(), str(project.get_uuid()),
-                                        project.file_path())).encode()).hexdigest()
-        shared_lease(substance_painter).require(params.get("lease_id"), identity)
-
-    args = (substance_painter, layerstack, textureset, project, ui, require_lease)
-    if params.get("action") == "prepare":
-        required(params, "texture_set")
-        required(params, "uid", int)
-        folder = export_destination(root(), required(params, "directory"))
-        with new_output_directory(folder):
-            return native_brush.run(params, folder, *args)
-    return native_brush.run(params, None, *args)
 
 
-def _layer_edit(params, root):
-    import substance_painter
-    from substance_painter import layerstack, resource, textureset
-
-    action = required(params, "action")
-    texture_set = required(params, "texture_set")
-    stack = textureset.Stack.from_name(texture_set)
-    if action in {"paint", "group", "smart_material", "sbsar_fill"}:
-        position, siblings = insert_position(layerstack, stack, params)
-        name = new_name(params, siblings)
-        values = check_parameters(params.get("parameters"))
-        if action != "sbsar_fill" and values:
-            raise ValueError("parameters apply to sbsar_fill and generator only")
-        graphs = []
-        source = None
-        if action in {"paint", "group"}:
-            item = None
-        elif action == "smart_material":
-            item = find_resource(resource, params.get("resource"), "smart_material")
-        else:
-            path = input_file(root(), required(params, "sbsar"), {".sbsar"})
-            # Hash and import one private copy so the file cannot change in between.
-            folder = Path(tempfile.mkdtemp(prefix=".cavi-sbsar-", dir=root()))
-            try:
-                entry, copy = _sbsar_entry(path, root(), folder)
-                source, manifest_path = _receipt_source(
-                    path, root(), params.get("source_manifest"), params.get("expected_sha256"),
-                    entry)
-                verified = (params.get("source_manifest") is not None
-                            or params.get("expected_sha256") is not None)
-                package = resource.import_project_resource(
-                    str(copy), resource.Usage.BASE_MATERIAL,
-                    name="cavi_sbsar_" + uuid.uuid4().hex)
-            except Exception as exc:
-                left = remove_tree(folder)
-                if left:
-                    raise RuntimeError(f"{type(exc).__name__}: {exc}; could not remove "
-                                       f"temporary files: {', '.join(left)}") from exc
-                raise
-            leftovers = remove_tree(folder)
-            graphs = ([child for child in package.children()
-                       if child.type() == resource.Type.SUBSTANCE]
-                      if package.type() == resource.Type.SUBSTANCE_PACKAGE else [package])
-            if not graphs:
-                raise RuntimeError(
-                    f"No material graph in {path.name}; imported resource "
-                    f"{package.identifier().url()} kept (no Painter API removes it)"
-                    + (f"; could not remove {', '.join(leftovers)}" if leftovers else ""))
-            item = graphs[0]
-        node, applied = None, []
-        try:
-            with layerstack.ScopedModification(f"Create {action} {name}"):
-                if action == "group":
-                    node = layerstack.insert_group(position)
-                elif action == "paint":
-                    node = layerstack.insert_paint(position)
-                elif action == "smart_material":
-                    node = layerstack.insert_smart_material(position, item.identifier())
-                else:
-                    node = layerstack.insert_fill(position)
-                node.set_name(name)
-                if action == "sbsar_fill":
-                    material = node.set_material_source(item.identifier())
-                    applied = apply_parameters(material, values)
-        except Exception as exc:
-            cleanup = discard(layerstack, [node] if node is not None else [], "Remove failed layer")
-            kept = (f"; imported resource {item.identifier().url()} kept (no Painter API "
-                    "removes it)") if action == "sbsar_fill" else ""
-            raise RuntimeError(f"{action} failed ({type(exc).__name__}: {exc}); {cleanup}{kept}"
-                               ) from exc
-        # Everything inside a new smart material or group was created by this call too.
-        remember(substance_painter, params,
-                 [item.uid() for item in subtree(layerstack, node)])
-        result = {"uid": node.uid(), "name": node.get_name(), "type": type(node).__name__,
-                  "texture_set": texture_set}
-        if item is not None:
-            result["resource_url"] = item.identifier().url()
-        if action == "smart_material":
-            result["layers"] = [child.uid() for child in node.sub_layers()]
-        if action == "sbsar_fill":
-            result.update(parameters=applied, graphs=len(graphs),
-                          active_channels=sorted(channel_label(c) for c in node.active_channels),
-                          source=source, verified=verified)
-            if leftovers:
-                result["cleanup_failed"] = leftovers
-            if manifest_path is not None:
-                result["source_manifest"] = manifest_path.relative_to(root()).as_posix()
-        return result
-    node = node_by_uid(layerstack, required(params, "uid", None), texture_set)
-    if action == "delete":
-        doomed = subtree(layerstack, node)
-        owned = len(doomed) <= MAX_NODES and all(
-            created_by_lease(substance_painter, params, item.uid()) for item in doomed)
-        if not owned and params.get("confirm_name") != node.get_name():
-            raise RuntimeError("Node or something inside it was not created by this lease; "
-                               "pass confirm_name equal to its current name")
-        name = node.get_name()
-        uids = [item.uid() for item in doomed]
-        with layerstack.ScopedModification(f"Delete {name}"):
-            layerstack.delete_node(node)
-        forget(substance_painter, uids)
-        return {"deleted": params["uid"], "name": name}
-    if action == "set_properties":
-        return _set_properties(params, node, stack, layerstack, textureset)
-    if not isinstance(node, layerstack.LayerNode):
-        raise TypeError("uid must be a layer, not an effect")
-    background = params.get("mask")
-    if background is not None and background not in {"black", "white"}:
-        raise ValueError("mask must be black or white")
-    if action == "fill_mask":
-        if background is None:
-            raise ValueError("mask is required for action=fill_mask")
-        if node.has_mask():
-            raise ValueError("Layer already has a mask")
-        with layerstack.ScopedModification(f"Add mask to {node.get_name()}"):
-            node.add_mask(getattr(layerstack.MaskBackground, background.title()))
-        return {"uid": node.uid(), "mask": background}
-    if action not in {"smart_mask", "generator"}:
-        raise ValueError(f"Unknown layer action: {action}")
-    item = find_resource(resource, params.get("resource"), action)
-    values = check_parameters(params.get("parameters"))
-    if action == "smart_mask" and values:
-        raise ValueError("parameters apply to sbsar_fill and generator only")
-    added_mask, effects, applied = False, [], []
-    try:
-        with layerstack.ScopedModification(f"Add {action} to {node.get_name()}"):
-            if not node.has_mask():
-                node.add_mask(getattr(layerstack.MaskBackground, (background or "black").title()))
-                added_mask = True
-            position = layerstack.InsertPosition.inside_node(node, layerstack.NodeStack.Mask)
-            if action == "smart_mask":
-                effects = list(layerstack.insert_smart_mask(position, item.identifier()))
-            else:
-                effects = [layerstack.insert_generator_effect(position, item.identifier())]
-                applied = apply_parameters(effects[0].get_source(), values)
-    except Exception as exc:
-        cleanup = discard(layerstack, effects, "Remove failed effects")
-        if added_mask:
-            try:
-                with layerstack.ScopedModification("Remove added mask"):
-                    node.remove_mask()
-                cleanup += "; added mask removed"
-            except Exception as mask_error:  # noqa: BLE001 -- report native partial effects
-                cleanup += f"; mask removal failed ({mask_error})"
-        raise RuntimeError(f"{action} failed ({type(exc).__name__}: {exc}); {cleanup}") from exc
-    remember(substance_painter, params, [effect.uid() for effect in effects])
-    return {"uid": node.uid(), "mask_added": added_mask, "resource_url": item.identifier().url(),
-            "parameters": applied,
-            "effects": [{"uid": e.uid(), "name": e.get_name(), "type": type(e).__name__}
-                        for e in effects]}
 
 
-def _set_properties(params, node, stack, layerstack, textureset):
-    changes = {key: params[key] for key in ("name", "visible", "blend_mode", "opacity")
-               if params.get(key) is not None}
-    if not changes:
-        raise ValueError("Pass name, visible, blend_mode or opacity")
-    if "name" in changes and (not isinstance(changes["name"], str) or not changes["name"].strip()
-                              or len(changes["name"]) > 63):
-        raise ValueError("Layer name must be nonempty and at most 63 characters")
-    if "name" in changes and isinstance(node, layerstack.LayerNode):
-        # Same sibling-uniqueness rule that creation enforces.
-        owner = node.get_parent()
-        siblings = (owner.sub_layers() if owner is not None
-                    else layerstack.get_root_layer_nodes(stack))
-        new_name(changes, [item for item in siblings if item.uid() != node.uid()])
-    if "visible" in changes and type(changes["visible"]) is not bool:
-        raise ValueError("visible must be a boolean")
-    if "opacity" in changes:
-        changes["opacity"] = unit_value(changes["opacity"])
-    if "blend_mode" in changes:
-        mode = changes["blend_mode"]
-        members = layerstack.BlendingMode.__members__
-        if not isinstance(mode, str) or mode not in members:
-            raise ValueError("Unknown blend_mode; e.g. Normal, Multiply, Overlay, Screen")
-        changes["blend_mode"] = members[mode]
-    channels = [None]
-    if {"blend_mode", "opacity"} & set(changes):
-        if not node.has_blending():
-            raise ValueError("This node has no blending")
-        label = params.get("channel")
-        if node.is_in_mask_stack():
-            if label is not None:
-                raise ValueError("Mask nodes blend without a channel")
-        elif label is not None:
-            channels = [channel_type(textureset, stack, label)]
-        else:
-            channels = list(stack.all_channels())
-    elif params.get("channel") is not None:
-        raise ValueError("channel applies to blend_mode and opacity only")
-    before = {"name": node.get_name(), "visible": node.is_visible(),
-              "blend_mode": {c: node.get_blending_mode(c) for c in channels}
-              if "blend_mode" in changes else {},
-              "opacity": {c: node.get_opacity(c) for c in channels} if "opacity" in changes
-              else {}}
-    done = []
-    try:
-        with layerstack.ScopedModification(f"Edit {before['name']}"):
-            if "name" in changes:
-                node.set_name(changes["name"])
-                done.append(("name", None))
-            if "visible" in changes:
-                node.set_visible(changes["visible"])
-                done.append(("visible", None))
-            for channel in channels:
-                if "blend_mode" in changes:
-                    node.set_blending_mode(changes["blend_mode"], channel)
-                    done.append(("blend_mode", channel))
-                if "opacity" in changes:
-                    node.set_opacity(changes["opacity"], channel)
-                    done.append(("opacity", channel))
-    except Exception as exc:
-        try:
-            with layerstack.ScopedModification("Restore properties"):
-                for key, channel in reversed(done):
-                    if key == "name":
-                        node.set_name(before["name"])
-                    elif key == "visible":
-                        node.set_visible(before["visible"])
-                    elif key == "blend_mode":
-                        node.set_blending_mode(before["blend_mode"][channel], channel)
-                    else:
-                        node.set_opacity(before["opacity"][channel], channel)
-            restored = "previous values restored"
-        except Exception as restore_error:  # noqa: BLE001 -- report native partial effects
-            restored = f"restore failed ({restore_error}); inspect the layer stack"
-        raise RuntimeError(f"set_properties failed ({exc}); {restored}") from exc
-    return {"uid": node.uid(), "name": node.get_name(), "visible": node.is_visible(),
-            "channels": [None if c is None else channel_label(c) for c in channels]
-            if {"blend_mode", "opacity"} & set(changes) else [],
-            "changed": sorted(changes)}
 
 
-def common_value(common, key):
-    if key not in common:
-        raise RuntimeError(f"Painter does not expose baking parameter {key}")
-    return common[key]
 
 
-def enum_choice(prop, key, match):
-    labels = prop.enum_values()
-    hits = [value for label, value in labels.items() if match(label.lower())]
-    if len(hits) != 1:
-        raise RuntimeError(f"Cannot map {key} to one of {', '.join(sorted(labels))}")
-    return hits[0]
 
 
-def _bake(params, root):
-    import substance_painter
-    from substance_painter import baking, project, textureset
-
-    state = bake_state(substance_painter)
-    busy = project.is_busy()
-    if busy or reconcile_bake(state, busy):
-        raise RuntimeError("Painter is already baking or busy; check bake action=status")
-    sets = texture_sets_named(textureset, names_list(params, "texture_sets"))
-    maps = names_list(params, "maps", len(BAKE_MAPS))
-    if maps is not None and not set(maps) <= set(BAKE_MAPS):
-        raise ValueError(f"maps must be from {', '.join(BAKE_MAPS)}")
-    usages = None if maps is None else [getattr(baking.MeshMapUsage, BAKE_MAPS[m]) for m in maps]
-    meshes = names_list(params, "high_poly_meshes", 16)
-    meshes = None if meshes is None else [
-        file_url(input_file(root(), mesh, HIGH_POLY_EXTENSIONS)) for mesh in meshes]
-    use_cage = params.get("use_cage")
-    if use_cage is not None and type(use_cage) is not bool:
-        raise ValueError("use_cage must be a boolean")
-    cage = params.get("cage_mesh")
-    if (cage is not None) != bool(use_cage):
-        raise ValueError("cage_mesh is required with use_cage=true and only then")
-    cage = None if cage is None else file_url(input_file(root(), cage, HIGH_POLY_EXTENSIONS))
-    distances = {}
-    for key, name in (("max_frontal", "MaxHeight"), ("max_rear", "MaxDepth")):
-        value = params.get(key)
-        if value is not None:
-            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 100:
-                raise ValueError(f"{key} must be a number from 0 to 100")
-            distances[name] = float(value)
-    match = params.get("match")
-    if match is not None and match not in {"always", "by_mesh_name"}:
-        raise ValueError("match must be always or by_mesh_name")
-    suffixes = {}
-    for key, name in (("low_poly_suffix", "LowpolySuffix"), ("high_poly_suffix", "HipolySuffix")):
-        value = params.get(key)
-        if value is not None:
-            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]{1,32}", value):
-                raise ValueError(f"{key} must be 1 to 32 letters, digits, _ . or -")
-            suffixes[name] = value
-    antialiasing = params.get("antialiasing")
-    if antialiasing is not None and antialiasing not in ANTIALIASING:
-        raise ValueError(f"antialiasing must be one of {', '.join(ANTIALIASING)}")
-    size = params.get("resolution")
-    size = None if size is None else power_of_two(size, "resolution", 128, 8192)
-    plan, previous = {}, {}
-    for item in sets:
-        bake_params = baking.BakingParameters.from_texture_set(item)
-        common = bake_params.common()
-        values = {}
-        if size is not None:
-            values[common_value(common, "OutputSize")] = (size, size)
-        if meshes is not None:
-            values[common_value(common, "LowAsHigh")] = False
-            values[common_value(common, "HipolyMesh")] = "|".join(meshes)
-        if use_cage is not None:
-            mode = common_value(common, "CageMode")
-            label = "custom file" if use_cage else "distance-based"
-            values[mode] = enum_choice(mode, "CageMode", lambda text, label=label: text == label)
-            if cage is not None:
-                values[common_value(common, "CageMesh")] = cage
-        for name, value in {**distances, **suffixes}.items():
-            values[common_value(common, name)] = value
-        if match is not None:
-            prop = common_value(common, "FilterMethod")
-            token = "always" if match == "always" else "name"
-            values[prop] = enum_choice(prop, "FilterMethod", lambda text, t=token: t in text)
-        if antialiasing is not None:
-            prop = common_value(common, "SubSampling")
-            values[prop] = enum_choice(prop, "SubSampling",
-                                       lambda text, t=antialiasing: t in text)
-        if not (usages or bake_params.get_enabled_bakers()):
-            raise ValueError(f"No maps enabled for {item.name()}; pass maps")
-        plan.update(values)
-        previous.update({prop: prop.value() for prop in values})
-    selected = {item.name() for item in sets}
-    everything = textureset.all_texture_sets()
-    before = {item.name(): (baking.BakingParameters.from_texture_set(item).is_textureset_enabled(),
-                            baking.BakingParameters.from_texture_set(item).get_enabled_bakers())
-              for item in everything}
-    try:
-        if plan:
-            baking.BakingParameters.set(plan)
-        for item in everything:
-            bake_params = baking.BakingParameters.from_texture_set(item)
-            bake_params.set_textureset_enabled(item.name() in selected)
-            if usages is not None and item.name() in selected:
-                bake_params.set_enabled_bakers(usages)
-        enabled = {item.name(): [usage.name for usage in baking.BakingParameters
-                                 .from_texture_set(item).get_enabled_bakers()] for item in sets}
-        state.update(running=True, status=None, progress=0.0, started=time.monotonic(),
-                     ended=None, texture_sets=sorted(selected), maps=enabled,
-                     reconciled=False, stop=None, progress_at=None, busy_at=None)
-        stop = baking.bake_selected_textures_async()
-        if state.get("running"):  # the end event may already have fired during the call
-            state["stop"] = stop
-    except Exception as exc:
-        state["running"] = False
-        try:
-            if previous:
-                baking.BakingParameters.set(previous)
-            for item in everything:
-                flag_value, bakers = before[item.name()]
-                bake_params = baking.BakingParameters.from_texture_set(item)
-                bake_params.set_textureset_enabled(flag_value)
-                bake_params.set_enabled_bakers(bakers)
-            restored = "baking settings restored"
-        except Exception as restore_error:  # noqa: BLE001 -- report native partial effects
-            restored = f"restore failed ({restore_error}); inspect baking settings"
-        raise RuntimeError(f"Bake failed to start ({type(exc).__name__}: {exc}); {restored}"
-                           ) from exc
-    return {"started": True, "texture_sets": sorted(selected), "maps": enabled,
-            "disabled_texture_sets": sorted(set(before) - selected),
-            "next": "bake action=status until busy is false"}
 
 
-def _bake_cancel(module, project):
-    state = vars(module).get(BAKE_ATTR) or {}
-    if not (state.get("running") and reconcile_bake(state, project.is_busy())):
-        raise RuntimeError("No bake is running; nothing to cancel")
-    stop = state.get("stop")
-    if stop is None:
-        raise RuntimeError("The running bake has no cancel handle; cancel it in Painter")
-    if not stop.request_stop():
-        raise RuntimeError("Painter could not stop the bake; check bake action=status")
-    return {"cancel_requested": True, "running": bool(state.get("running")),
-            "next": "bake action=status until busy is false"}
 
 
-def _bake_status(module):
-    from substance_painter import project, textureset
-
-    state = vars(module).get(BAKE_ATTR) or {}
-    opened = project.is_open()
-    busy = project.is_busy()
-    running = bool(state.get("running")) and reconcile_bake(state, busy)
-    result = {"busy": running or busy, "running": running,
-              "reconciled": bool(state.get("reconciled")),
-              "status": state.get("status"), "progress": state.get("progress"),
-              "seconds_since_start": round(time.monotonic() - state["started"], 1)
-              if state.get("started") else None,
-              "texture_sets": state.get("texture_sets", []), "maps": state.get("maps", {})}
-    if opened and not result["busy"]:
-        result["mesh_maps"] = mesh_maps(textureset)
-    return result
 
 
-def mesh_maps(textureset, names=None):
-    found = {}
-    for item in textureset.all_texture_sets():
-        if names is not None and item.name() not in names:
-            continue
-        maps = {}
-        for label, usage in BAKE_MAPS.items():
-            resource_id = item.get_mesh_map_resource(getattr(textureset.MeshMapUsage, usage))
-            maps[label] = resource_id.url() if resource_id is not None else None
-        found[item.name()] = maps
-    return found
 
 
-def _bake_settings(params):
-    from substance_painter import baking, textureset
 
-    name = params.get("texture_set")
-    sets = texture_sets_named(textureset, None if name is None else [name])
-    labels = {getattr(baking.MeshMapUsage, value): key for key, value in BAKE_MAPS.items()}
-    found = mesh_maps(textureset, {item.name() for item in sets})
-    result = []
-    for item in sets:
-        bake_params = baking.BakingParameters.from_texture_set(item)
-        result.append({
-            "name": item.name(),
-            "enabled": bake_params.is_textureset_enabled(),
-            "maps": [labels.get(usage, usage.name) for usage in bake_params.get_enabled_bakers()],
-            "curvature_method": bake_params.get_curvature_method().name,
-            "common": {key: plain(prop.value())
-                       for key, prop in sorted(bake_params.common().items())},
-            "mesh_maps": found[item.name()],
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+def _plain_parameter(value):
+    if hasattr(value, "value_raw"):
+        raw = value.value_raw
+        return list(raw) if isinstance(raw, (list, tuple)) else raw
+    if isinstance(value, (list, tuple)):
+        return [_plain_parameter(item) for item in value]
+    if type(value) in (str, int, float, bool) or value is None:
+        return value
+    return str(value)
+
+
+def _parameter_rows(source):
+    properties = source.get_properties() if hasattr(source, "get_properties") else {}
+    values = source.get_parameters() if hasattr(source, "get_parameters") else {}
+    rows = []
+    for name in sorted(set(properties) | set(values)):
+        prop = properties.get(name)
+        widget = None
+        if prop is not None and hasattr(prop, "widget_type"):
+            widget = prop.widget_type()
+        rows.append({
+            "name": name,
+            "value": _plain_parameter(values.get(name)),
+            "widget": widget,
         })
-    return {"texture_sets": result}
+    return rows
+
+
+def _parameters(params):
+    from substance_painter import layerstack, source, textureset
+
+    texture_set = required(params, "texture_set")
+    uid = params.get("uid")
+    textureset.Stack.from_name(texture_set)
+    node = node_by_uid(layerstack, uid, texture_set)
+    value = None
+    if isinstance(node, (layerstack.FillLayerNode, layerstack.FillEffectNode)):
+        if node.source_mode == source.SourceMode.Material:
+            value = node.get_material_source()
+    elif isinstance(node, (layerstack.GeneratorEffectNode, layerstack.FilterEffectNode)):
+        value = node.get_source()
+    if not hasattr(value, "get_parameters"):
+        raise ValueError("uid must be a generator, filter or Substance fill with parameters")
+    return {"uid": uid, "parameters": _parameter_rows(value)}
+
+
+_COLOR_CAPTURE = frozenset({
+    "basecolor", "specular", "emissive", "transmissive", "scattering", "reflection",
+    "diffuse", "normal",
+})
+
+
+def _capture(params, root):
+    from substance_painter import textureset
+
+    kind = params.get("kind")
+    texture_set = required(params, "texture_set")
+    textureset.Stack.from_name(texture_set)
+    directory = required(params, "directory")
+    if kind == "channel":
+        channel = (params.get("channel") or "basecolor").strip().lower().replace("_", "")
+        key = "RGB" if channel in _COLOR_CAPTURE else "L"
+        exported = _export({
+            "directory": directory,
+            "maps": [{"name": "capture", "channels": {key: channel}}],
+            "texture_sets": [texture_set],
+            "file_format": "png",
+            "dry_run": False,
+        }, root)
+        files = exported.get("files") or []
+        if not files:
+            raise RuntimeError("Painter channel capture wrote no file")
+        path = workspace_paths.rel(root(), Path(files[0]))
+        return {"path": path, "kind": "channel", "preview": path}
+    if kind != "viewport":
+        raise ValueError("kind must be channel or viewport")
+    active = textureset.get_active_stack()
+    if active is None or active.material().name() != texture_set:
+        raise ValueError(
+            f"Select Texture Set {texture_set!r} in Painter before capturing its viewport")
+    folder = workspace_paths.output_path(root(), directory)
+    with new_output_directory(folder):
+        native_brush.capture_view(folder)
+        preview = workspace_paths.rel(root(), folder / "viewport.png")
+        window = workspace_paths.rel(root(), folder / "painter.png")
+        return {"path": preview, "kind": "viewport", "preview": preview,
+                "window_preview": window}
+
+

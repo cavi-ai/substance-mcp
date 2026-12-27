@@ -26,7 +26,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
-    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.15",
@@ -34,10 +33,10 @@ classifiers = [
 ]
 requires-python = ">=3.15"
 dependencies = [
-    "cavi-mcp-core>=0.1.1,<0.2",
+    "cavi-mcp-core>=0.1.5,<0.2",
     "mcp>=2.3,<3",
     "numpy>=2.0,<3",
-    "pillow>=13.0,<14",
+    "pillow>=13.1.0.dev0,<14",
     "pypng>=0.20220715.0,<1",
     "pydantic>=2.11,<3",
     "tifffile>=2025.1,<2027",
@@ -45,10 +44,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cavi-ai/substance-mcp#readme"
-Repository = "https://github.com/cavi-ai/substance-mcp"
-Issues = "https://github.com/cavi-ai/substance-mcp/issues"
-Changelog = "https://github.com/cavi-ai/substance-mcp/blob/main/CHANGELOG.md"
+Homepage = "https://cavi-ai.xyz/products/substance-mcp/"
+Documentation = "https://cavi-ai.xyz/docs/substance-mcp/"
+Issues = "https://cavi-ai.xyz/about/"
 
 [project.scripts]
 cavi-substance-mcp = "cavi_substance_mcp.painter.server:main"
@@ -58,6 +56,10 @@ cavi-substance-receipts = "cavi_substance_mcp.receipts_cli:main"
 
 [dependency-groups]
 dev = ["ruff>=0.14,<1"]
+
+[tool.uv.sources]
+# Upstream ImageMath fix, pending the first patched Pillow release on PyPI.
+pillow = { git = "https://github.com/python-pillow/Pillow.git", rev = "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08" }
 
 # The version comes from the git tag: vX.Y.Z builds X.Y.Z, later commits X.Y.(Z+1).devN+g<sha>.
 [tool.hatch.version]
@@ -84,3 +86,17 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# These files are exec'd into one namespace: Painter concatenates the siblings
+# into the remote payload, and Sampler loads them into operations.py globals.
+"src/cavi_substance_mcp/painter/operations.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_bake.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_export.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_layers.py" = ["F821"]
+"src/cavi_substance_mcp/painter/operations_project.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_export.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_inspect.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_jobs.py" = ["F821"]
+"src/cavi_substance_mcp/sampler/operations_layers.py" = ["F821"]

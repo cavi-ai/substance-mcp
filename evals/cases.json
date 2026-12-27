@@ -503,7 +503,12 @@
   "modes": [
    "protocol"
   ],
-  "error": "not reachable"
+  "equals": {
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
  },
  {
   "id": "export_presets-disconnected",
@@ -515,7 +520,12 @@
   "modes": [
    "protocol"
   ],
-  "error": "not reachable"
+  "equals": {
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
  },
  {
   "id": "open-success",
@@ -700,7 +710,7 @@
    "simulated"
   ],
   "setup": "closed",
-  "error": "No such file"
+  "error": "supported file inside the workspace"
  },
  {
   "id": "open_project-extension",
@@ -770,7 +780,7 @@
    "simulated"
   ],
   "setup": "closed",
-  "error": "No such file"
+  "error": "supported file inside the workspace"
  },
  {
   "id": "create_project-extension",
@@ -1663,7 +1673,7 @@
    "protocol",
    "simulated"
   ],
-  "error": "only valid"
+  "error": "Not valid for action=fill: base_color_texture"
  },
  {
   "id": "layer-edit-texture-missing",
@@ -2127,12 +2137,14 @@
   "equals": {
    "/layers/0/name": "Rock",
    "/layers/0/source_mode": "Material",
+   "/layers/0/projection_mode": "UV",
    "/layers/1/name": "Steel",
    "/layers/2/name": "Wear2",
    "/layers/2/visible": false,
    "/layers/2/blending/base_color/mode": "Multiply",
    "/layers/2/blending/base_color/opacity": 0.5,
    "/layers/2/layers/0/name": "Base",
+   "/layers/2/layers/0/projection_mode": "UV",
    "/layers/2/layers/0/mask/background": "White",
    "/layers/2/layers/0/mask/effects/0/name": "Grunge Concrete",
    "/layers/2/layers/0/mask/effects/2/name": "Metal Edge Wear",
@@ -3446,5 +3458,136 @@
    "protocol"
   ],
   "error": "channel_formats"
+ },
+ {
+  "id": "bake-status-tool-disconnected",
+  "tool": "bake_status",
+  "arguments": {},
+  "kind": "unavailable",
+  "modes": [
+   "protocol"
+  ],
+  "equals": {
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
+ },
+ {
+  "id": "bake-status-tool-success",
+  "tool": "bake_status",
+  "arguments": {},
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/running": false,
+   "/busy": false
+  }
+ },
+ {
+  "id": "project-wait-ready-tool-disconnected",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 1
+  },
+  "kind": "unavailable",
+  "modes": [
+   "protocol"
+  ],
+  "equals": {
+   "/ready": false,
+   "/connected": false
+  },
+  "required": [
+   "/reason"
+  ]
+ },
+ {
+  "id": "project-wait-ready-tool-success",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 10
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/ready": true,
+   "/busy": false
+  }
+ },
+ {
+  "id": "project-wait-ready-tool-timeout-range",
+  "tool": "project_wait_ready",
+  "arguments": {
+   "timeout_seconds": 3601
+  },
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "capture-channel-success",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-channel",
+   "kind": "channel",
+   "channel": "roughness"
+  },
+  "kind": "success",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "equals": {
+   "/kind": "channel"
+  },
+  "required": [
+   "/path",
+   "/preview"
+  ]
+ },
+ {
+  "id": "capture-missing-kind",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-missing"
+  },
+  "kind": "invalid",
+  "modes": [
+   "protocol",
+   "simulated"
+  ],
+  "error": "validation"
+ },
+ {
+  "id": "capture-unowned",
+  "tool": "capture",
+  "arguments": {
+   "texture_set": "Body",
+   "directory": "capture-unowned",
+   "kind": "channel"
+  },
+  "kind": "safety",
+  "modes": [
+   "simulated"
+  ],
+  "setup": "open",
+  "without_lease": true,
+  "error": "lease",
+  "absent": [
+   "capture-unowned"
+  ]
  }
 ]

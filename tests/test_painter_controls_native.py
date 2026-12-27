@@ -3,14 +3,16 @@
 import asyncio
 import os
 import sys
-import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import numpy as np
 import png
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from native_workspace import native_workspace
+from PIL import Image
 
 MESH = ('o Surface\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\n'
         'vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nusemtl Surface\n'
@@ -29,8 +31,87 @@ def pixels(path):
                      'Set CAVI_PAINTER_NATIVE_CONTROLS=1 for an idle licensed macOS Painter')
 class PainterControlsNativeTests(unittest.TestCase):
     def test_precision_presets_channels_erase_masks_and_saved_source(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with native_workspace() as folder:
             asyncio.run(self.exercise(Path(folder)))
+
+    def test_uv_stroke_points_land_at_their_texture_pixels(self):
+        with native_workspace() as folder:
+            asyncio.run(self.uv_stroke(Path(folder)))
+
+    def test_capture_active_texture_set_viewport(self):
+        with native_workspace() as folder:
+            asyncio.run(self.capture_viewport(Path(folder)))
+
+    @asynccontextmanager
+    async def native_plane(self, root):
+        (root / 'plane.obj').write_text(MESH)
+        parameters = StdioServerParameters(
+            command=sys.executable, args=['-m', 'cavi_substance_mcp.painter.server'],
+            env={**os.environ, 'CAVI_SUBSTANCE_WORKSPACE': str(root)})
+        async with stdio_client(parameters) as (reader, writer), ClientSession(
+                reader, writer, read_timeout_seconds=300) as session:
+            await session.initialize()
+
+            async def call(tool, args):
+                reply = await session.call_tool(tool, args)
+                self.assertFalse(reply.is_error, str(reply.content))
+                return reply.structured_content
+
+            self.assertFalse((await call('painter_status', {}))['open'],
+                             'Save and close the current project before this test')
+            ownership = await call('session_control', {'action': 'inspect'})
+            token = (await call('session_control', {
+                'action': 'claim', 'owner': 'native-plane-test',
+                'expected_project': ownership['project_id'], 'ttl_seconds': 600}))['lease_id']
+            try:
+                await call('project', {'action': 'create', 'mesh_path': 'plane.obj',
+                           'default_texture_resolution': 512, 'lease_id': token})
+                yield call, token
+            finally:
+                await call('project', {'action': 'close', 'expected_file': None,
+                                      'discard_unsaved': True, 'lease_id': token})
+                await call('session_control', {'action': 'release', 'lease_id': token})
+
+    async def capture_viewport(self, root):
+        async with self.native_plane(root) as (call, token):
+            capture = await call('capture', {
+                'kind': 'viewport', 'texture_set': 'Surface', 'directory': 'capture',
+                'lease_id': token})
+            with (
+                Image.open(root / capture['preview']) as preview,
+                Image.open(root / capture['window_preview']) as window,
+            ):
+                self.assertEqual(preview.format, 'PNG')
+                self.assertEqual(window.format, 'PNG')
+                self.assertLessEqual(preview.width, window.width)
+                self.assertLessEqual(preview.height, window.height)
+                extrema = preview.convert('RGB').getextrema()
+                self.assertTrue(any(low < high for low, high in extrema))
+
+    async def uv_stroke(self, root):
+        async with self.native_plane(root) as (call, token):
+            layer = await call('layer_edit', {'action': 'paint', 'texture_set': 'Surface',
+                                             'name': 'UV paint', 'lease_id': token})
+            context = await call('brush', {
+                'action': 'prepare', 'texture_set': 'Surface', 'uid': layer['uid'],
+                'directory': 'uv-view', 'channel_values': {'BaseColor': [1, 0, 0]},
+                'settings': {'size': 8, 'flow': 100, 'opacity': 100, 'spacing': 8},
+                'lease_id': token})
+            # u .25 to .45 at v .75: texture columns 128 to 230, row 128 from the top.
+            await call('brush', {'action': 'stroke', 'context_token':
+                                 context['context_token'], 'uv': True,
+                                 'points': [[.25, .75, 1], [.45, .75, 1]],
+                                 'lease_id': token})
+            await call('export_textures', {
+                'directory': 'uv-export', 'resolution': 512, 'texture_sets': ['Surface'],
+                'maps': [{'name': 'Color', 'channels': {'RGB': 'baseColor'}}],
+                'dry_run': False, 'lease_id': token})
+            color = pixels(root / 'uv-export/Color.png')
+            rows, columns = np.nonzero((color[:, :, 0] > 60000) & (color[:, :, 1] < 5000))
+            self.assertGreater(len(rows), 100, 'The stroke left no red texels')
+            self.assertAlmostEqual(float(np.median(rows)), 128, delta=4)
+            self.assertAlmostEqual(float(columns.min()), 128, delta=12)
+            self.assertAlmostEqual(float(columns.max()), 230, delta=12)
 
     async def exercise(self, root):
         (root / 'plane.obj').write_text(MESH)

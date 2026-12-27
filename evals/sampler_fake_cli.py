@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import types
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # The variable that points the host at an install made by install().
@@ -17,9 +18,9 @@ FILTERS = [
 ]
 MATERIALS = ["Brick", "Fabric", "Metal"]
 GENERATORS = ["Noise", "Gradient", "Cells"]
-PRESETS = ["Unreal Engine 4", "Blender Cycles/Eevee", "Unity HD Render Pipeline Standard"]
+PRESETS = ["Unreal Engine 5", "Blender Cycles/Eevee", "Unity HD Render Pipeline Standard"]
 PRESET_MAPS = {
-    "Unreal Engine 4": ["basecolor", "normal", "occlusionroughnessmetallic"],
+    "Unreal Engine 5": ["basecolor", "normal", "occlusionroughnessmetallic"],
     "Unity HD Render Pipeline Standard": ["basecolor", "normal", "maskmap"],
     "Blender Cycles/Eevee": ["basecolor", "normal", "roughness", "metallic"],
 }
@@ -66,6 +67,21 @@ class Parameter:
         if self.type.startswith("integer"):
             return [["Off", 0], ["On", 1]]
         return []
+
+    def expose(self, *, exposed_label, exposed_group=""):
+        record = {
+            "parameter": self.identifier,
+            "exposed_label": exposed_label,
+            "exposed_group": exposed_group,
+        }
+        owner = getattr(self, "_owner", None)
+        if isinstance(owner, dict):
+            owner.setdefault("published", []).append(record)
+        log = os.environ.get("FAKE_SAMPLER_EXPOSE_LOG")
+        if log:
+            with open(log, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+        return len(owner["published"]) if isinstance(owner, dict) else 1
 
     def value_labels(self):
         size = {"float2": 2, "float3": 3, "float4": 4,
@@ -120,6 +136,7 @@ class Layer:
         for item in self.data.get("blend_parameters", []):
             parameter = Parameter(*item)
             parameter._data = item
+            parameter._owner = self.data
             found.append(parameter)
         return found
 
@@ -147,6 +164,7 @@ class Layer:
         for item in self.data.get("parameters", []):
             parameter = Parameter(*item)
             parameter._data = item
+            parameter._owner = self.data
             found.append(parameter)
         return found
 
@@ -328,6 +346,9 @@ class Asset:
             return str(target)
         fmt = str(format)
         mode = os.environ.get("FAKE_SAMPLER_EXPORT")
+        if mode == "controller-failed":
+            controller.on_failed()
+            return str(target)
         if fmt in ("sbsar", "sbs"):
             written = [target / f"{name}.{fmt}"]
         else:
@@ -339,7 +360,18 @@ class Asset:
                 maps = maps[:-1]
             written = [target / f"{name}_{channel}.{fmt}" for channel in maps]
         for item in written:
-            item.write_text("fake")
+            if fmt == "sbs":
+                package = ET.Element("package")
+                inputs = ET.SubElement(ET.SubElement(ET.SubElement(
+                    package, "content"), "graph"), "paraminputs")
+                for layer in self.data.get("layers", []):
+                    for index, record in enumerate(layer.get("published", []), 1):
+                        node = ET.SubElement(inputs, "paraminput")
+                        ET.SubElement(node, "identifier",
+                                      v=f"{record['parameter']}_{index}")
+                ET.ElementTree(package).write(item, encoding="utf-8", xml_declaration=True)
+            else:
+                item.write_text("fake")
         if mode == "growing":
             # Sampler flushes large maps after the controller reports completion.
             def finish():
@@ -512,6 +544,10 @@ def module():
     def clear_render_cache():
         pass
 
+    def render_scene(material, path, image_size, mesh=None, environment=None,
+                     env_rotation=0.0, texture_tiling=None):
+        Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + b"fake-viewport")
+
     class MaterialExportFormat:
         sbsar = "sbsar"
         sbs = "sbs"
@@ -579,6 +615,7 @@ def module():
         "wait_for_computation": wait_for_computation,
         "run_in_main_thread": run_in_main_thread,
         "clear_render_cache": clear_render_cache,
+        "render_scene": render_scene,
         "ImageImportOption": ImageImportOption,
         "BlendMode": BlendMode,
         "MaterialExportFormat": MaterialExportFormat,

@@ -17,66 +17,17 @@ from pathlib import Path
 
 from cavi_mcp_core import proc
 
-from ..core import workspace
+from ..core import host_script, workspace
+from ..designer import runner as designer_runner
 from . import runner
 from .errors import AppRunning
 from .lock import WorkspaceLock
-from .names import PROJECT
+from .names import MUTATING, PROJECT
 
-RESPONSE_LIMIT = 8 * 1024 * 1024
 LOCK_WAIT = 60
 WORK_PREFIX = ".cavi-work-"
-# Operations that save the project they open. They run on a disposable copy so a
-# failure or a timeout kill can never leave the user's .ssa half written.
-MUTATING = frozenset({
-    "create_asset", "delete_asset", "import_images", "import_textures", "insert_filter",
-    "insert_material", "set_parameters", "apply_preset", "set_metadata",
-    "activate_channels", "deactivate_channels", "set_channels", "set_blend_parameters",
-    "remove_layer",
-})
 _HELD = contextvars.ContextVar("cavi_sampler_held_locks", default=frozenset())
-
-DRIVER = '''import json
-import sys
-from pathlib import Path
-
-PACKAGE_ROOT = {package_root!r}
-REQUEST = Path({request!r})
-RESPONSE = Path({response!r})
-
-
-def main():
-    data = json.loads(REQUEST.read_text(encoding="utf-8"))
-    try:
-        sys.path.insert(0, PACKAGE_ROOT)
-        from cavi_substance_mcp.sampler.operations import (
-            execute_in_sampler, execute_job, preflight_job,
-        )
-
-        if "preflight" in data:
-            result = preflight_job(
-                data["preflight"], data["workspace"], data["project"]
-            )
-        elif "job" in data:
-            result = execute_job(data["job"], data["workspace"], data.get("version"))
-        else:
-            result = execute_in_sampler(
-                data["operation"], data.get("arguments") or {{}}, data["workspace"],
-                data.get("version"),
-            )
-    except BaseException as exc:
-        RESPONSE.write_text(
-            json.dumps({{"ok": False, "error": f"{{type(exc).__name__}}: {{exc}}"}}),
-            encoding="utf-8",
-        )
-    else:
-        RESPONSE.write_text(
-            json.dumps({{"ok": True, "result": result}}, default=str), encoding="utf-8"
-        )
-
-
-main()
-'''
+IN_APP = "cavi_substance_mcp.sampler.operations"
 
 
 def status() -> dict:
@@ -97,24 +48,29 @@ def status() -> dict:
 
 
 async def _tail_progress(path: Path, callback, stop: asyncio.Event):
-    seen = 0
+    """Deliver each progress line once it is complete; reads only bytes not yet seen."""
+    offset, pending = 0, b""
     while True:
+        final = stop.is_set()
         if path.is_file():
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                with path.open("rb") as stream:
+                    stream.seek(offset)
+                    chunk = stream.read()
             except OSError:
-                lines = []
-            for line in lines[seen:]:
-                seen += 1
-                if not line.strip():
-                    continue
+                chunk = b""
+            offset += len(chunk)
+            *lines, pending = (pending + chunk).split(b"\n")
+            if final:
+                lines.append(pending)
+            for line in lines:
                 try:
-                    event = json.loads(line)
+                    event = json.loads(line.decode("utf-8"))
                 except ValueError:
                     continue
                 with contextlib.suppress(Exception):
                     callback(event)
-        if stop.is_set():
+        if final:
             return
         await asyncio.sleep(0.2)
 
@@ -169,17 +125,12 @@ async def _launch(payload: dict, timeout_seconds: float, progress_file=None,
     if progress_file is not None and on_progress is not None:
         tailer = asyncio.create_task(_tail_progress(Path(progress_file), on_progress, stop))
     try:
-        request.write_text(
-            json.dumps({**payload, "version": version}, allow_nan=False), encoding="utf-8"
-        )
-        script.write_text(
-            DRIVER.format(
-                package_root=str(Path(__file__).resolve().parents[2]),
-                request=str(request),
-                response=str(response),
-            ),
-            encoding="utf-8",
-        )
+        cooker = None
+        if payload.get("operation") == "export" or "job" in payload:
+            binary = designer_runner.installation().binary("sbscooker")
+            cooker = str(binary.resolve()) if binary else None
+        host_script.prepare(script, request, response, IN_APP,
+                            {**payload, "version": version, "cooker": cooker})
         started = time.monotonic()
         result = await runner.run_script(script, remaining, job)
         deadline = time.monotonic() + 2
@@ -192,27 +143,14 @@ async def _launch(payload: dict, timeout_seconds: float, progress_file=None,
                 "Sampler exited without running the script. Quit any running Sampler window, "
                 "then retry. " + proc.diagnostics(result)
             )
-        if response.stat().st_size > RESPONSE_LIMIT:
-            raise RuntimeError("Sampler response exceeds size limit")
-        try:
-            payload = json.loads(response.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise RuntimeError("Sampler returned an unreadable response") from exc
-        if not isinstance(payload, dict) or payload.get("ok") is not True:
-            detail = str(
-                payload.get("error") if isinstance(payload, dict) else payload
-                or "Sampler operation failed"
-            )
-            detail = _unalias(detail, aliases)
-            for kind in (ValueError, FileExistsError, TypeError, RuntimeError):
-                prefix = f"{kind.__name__}: "
-                if detail.startswith(prefix):
-                    raise kind(detail[len(prefix):])
-            raise RuntimeError(detail)
+        envelope = host_script.envelope(response, "Sampler")
+        if not envelope["ok"]:
+            host_script.raise_error(
+                _unalias(str(envelope.get("error") or "Sampler operation failed"), aliases))
         if result.returncode != 0:
             # A response file proves the script ran, not that Sampler shut down cleanly.
             raise RuntimeError(runner.failure(result))
-        reply = payload.get("result")
+        reply = envelope.get("result")
         if not isinstance(reply, dict):
             raise TypeError("Sampler operation returned an unexpected response")
         reply["seconds"] = round(time.monotonic() - started, 3)
@@ -274,6 +212,8 @@ async def invoke(operation: str, arguments: dict, timeout_seconds: float,
     # Every launch takes the lock file in the workspace, so even a read-only operation
     # needs the directory: the default is created, an explicit one must exist.
     root = workspace.root(workspace_path, create=True)
+    # Operations that save the project they open. They run on a disposable copy so a
+    # failure or a timeout kill can never leave the user's .ssa half written.
     if operation in MUTATING and arguments.get("project") is not None:
         # Hold the lock across copy, run and replace so two edits of one project
         # cannot lose each other's changes.

@@ -38,7 +38,12 @@ def fixtures(output: Path) -> Path:
 
 
 def main():
-    mode, evaluator, output = common.start("designer-")
+    mode, evaluator, output = common.start("designer-", native=True)
+    if mode == "native":
+        from native import run
+
+        run(APP, SERVER, 'designer.', evaluator, output)
+        return
     workspace = fixtures(output)
     env = common.environment(
         output, workspace, drop=("CAVI_DESIGNER_APP", "CAVI_DESIGNER_BIN_DIR"))
@@ -54,6 +59,10 @@ def main():
         mode=mode, evaluator=evaluator, output=output, results=results, env=env, app=APP,
         server=SERVER, manifest_prefix="designer.",
         native_status="fake CLIs or no CLIs; run tests/test_designer_native.py for native",
+        probe_arguments={
+            "material_info": {"path": "single.sbsar"},
+            "graph_inspect": {"path": "source.sbs"},
+        },
     )
 
 

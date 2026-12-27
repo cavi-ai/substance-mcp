@@ -1,14 +1,8 @@
 # Installation
 
-Requires [uv](https://docs.astral.sh/uv/) and a separately installed and
+Requires Python 3.15+, [uv](https://docs.astral.sh/uv/), and a separately installed and
 licensed Adobe application. The MCP does not supply an Adobe license or authenticate
 accounts.
-
-The [published 0.12.0 package](https://pypi.org/project/cavi-substance-mcp/0.12.0/)
-requires Python 3.11+. The current source checkout requires Python 3.15+;
-use [CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md)
-for that development environment. These source docs can describe behavior newer
-than the installed release.
 
 ## Install the servers
 
@@ -52,6 +46,7 @@ cavi-substance-mcp runtime status
 
 Automatic launch currently supports macOS. It finds the standard Adobe installation,
 or the app bundle selected by `CAVI_PAINTER_APP`, and supplies `--enable-remote-scripting`.
+The launcher requests a hidden, background start.
 A connected session is reused. An open app without a reachable scripting connection
 is left untouched; save and quit that app before launching it again. The launcher does
 not install software, sign in, accept terms, or dismiss license prompts.
@@ -67,6 +62,13 @@ Designer and Sampler need no launch step: their servers start the application's
 command-line tools for each call. See [Designer tools](../designer/tools.md) and
 [Sampler tools](../sampler/tools.md).
 
+## See a material revision
+
+![Blender renders of a green utility case with painted roughness values of 0.18 and 0.68](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/examples/painter/uniform-fill-revision/utility-case-roughness-poster.png)
+
+[Recreate the uniform-fill revision in Painter](https://github.com/cavi-ai/substance-mcp/blob/main/examples/painter/uniform-fill-revision/README.md) and compare the exported roughness maps.
+
 ## Work from a checkout
 
-To work from a source checkout, see `CONTRIBUTING.md` in the repository.
+To work from a source checkout, see
+[CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md).

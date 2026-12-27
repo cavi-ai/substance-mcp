@@ -11,7 +11,9 @@ import threading
 import time
 from pathlib import Path
 
+from ..core import embedded
 from ..core import workspace as workspaces
+from ..core.host_script import RESPONSE_LIMIT
 
 OPERATIONS = frozenset(
     {
@@ -38,29 +40,50 @@ OPERATIONS = frozenset(
         "bake_settings",
         "shelf",
         "reload_mesh",
+        "save_as",
+        "save_template",
+        "export_mesh",
+        "update_resources",
+        "display",
+        "parameters",
+        "capture",
     }
 )
 READ_ONLY_OPERATIONS = frozenset(
     {"status", "session_control", "texture_sets", "layer_stack", "export_presets", "shelf",
-     "bake_settings", "bake_status"}
+     "bake_settings", "bake_status", "parameters"}
 )
 DEFAULT_TIMEOUT = 60.0
 SLOW_TIMEOUT = 600.0
-SLOW_OPERATIONS = frozenset({"save", "save_copy", "export_textures"})
+SLOW_OPERATIONS = frozenset({"save", "save_copy", "save_as", "save_template", "export_mesh",
+                             "update_resources", "export_textures"})
 OPERATION_TIMEOUTS = {"layer_edit": 120.0, **dict.fromkeys(SLOW_OPERATIONS, SLOW_TIMEOUT)}
-# How long status waits for a request already in flight before reporting it instead.
+# How long status tools wait behind an in-flight request before reporting contention.
 STATUS_QUEUE_SECONDS = 0.5
-RESPONSE_LIMIT = 8 * 1024 * 1024
-# The payload is one exec'd string: the shared receipts module first, then the Painter
-# operations, which find it under the name ``receipts``.
+# The payload is one exec'd string: the mcp-core modules, then the shared receipts and
+# workspace modules, then the Painter operations, which find them as ``receipts`` and
+# ``workspace_paths``.
 _RECEIPTS = Path(__file__).parents[1].joinpath("receipts.py").read_text(encoding="utf-8")
+_WORKSPACE = Path(__file__).parents[1].joinpath("core", "workspace.py").read_text(
+    encoding="utf-8")
 _BRUSH = Path(__file__).with_name("native_brush.py").read_text(encoding="utf-8")
+_OPERATION_PARTS = (
+    "operations_project.py",
+    "operations_export.py",
+    "operations_layers.py",
+    "operations_bake.py",
+    "operations.py",
+)
 SOURCE = (
-    "receipts = __import__('types').ModuleType('cavi_receipts')\n"
+    embedded.bootstrap()
+    + "receipts = __import__('types').ModuleType('cavi_receipts')\n"
     f"exec(compile({_RECEIPTS!r}, 'cavi_receipts', 'exec'), receipts.__dict__)\n"
+    "workspace_paths = __import__('types').ModuleType('cavi_workspace')\n"
+    f"exec(compile({_WORKSPACE!r}, 'cavi_workspace', 'exec'), workspace_paths.__dict__)\n"
     "native_brush = __import__('types').ModuleType('cavi_native_brush')\n"
     f"exec(compile({_BRUSH!r}, 'cavi_native_brush', 'exec'), native_brush.__dict__)\n"
-    + Path(__file__).with_name("operations.py").read_text(encoding="utf-8")
+    + "".join(Path(__file__).with_name(name).read_text(encoding="utf-8")
+              for name in _OPERATION_PARTS)
 )
 SOURCE_KEY = hashlib.sha256(SOURCE.encode()).hexdigest()
 CACHE_ATTR = "_cavi_mcp_payloads"
@@ -74,6 +97,10 @@ class PainterTimeout(TimeoutError):
 
 class PainterUnavailable(ConnectionError):
     pass
+
+
+class PainterUnreachable(PainterUnavailable):
+    """The TCP connection could not be established."""
 
 
 class PainterBusy(PainterTimeout):
@@ -196,6 +223,7 @@ class PainterClient:
         *,
         lease_id: str | None = None,
         timeout: float | None = None,
+        queue_timeout: float | None = None,
         cancelled: threading.Event | None = None,
     ):
         params = dict(params or {})
@@ -207,11 +235,12 @@ class PainterClient:
             self.ensure_workspace()
         if timeout is None:
             timeout = OPERATION_TIMEOUTS.get(operation, DEFAULT_TIMEOUT)
+        queue_timeout = timeout if queue_timeout is None else min(timeout, queue_timeout)
         gate = _gate(self.port)
         if operation == "status":
             if not gate.lock.acquire(timeout=STATUS_QUEUE_SECONDS):
                 return self._in_flight(gate)
-        elif not gate.lock.acquire(timeout=timeout):
+        elif not gate.lock.acquire(timeout=queue_timeout):
             raise PainterBusy(
                 f"Painter is still busy with {gate.operation}; this request was not sent"
             )
@@ -245,7 +274,9 @@ class PainterClient:
         remaining = deadline - time.monotonic()
         try:
             return self.call("status", timeout=max(0.5, min(10.0, remaining)))
-        except (PainterTimeout, PainterUnavailable) as exc:
+        except PainterUnreachable as exc:
+            return {"connected": False, "reason": str(exc), "unreachable": True}
+        except (PainterUnavailable, PainterTimeout) as exc:
             return {"connected": False, "reason": str(exc)}
         except PainterHTTPError as exc:
             # Painter's scripting server answers 5xx while it is starting or busy.
@@ -282,7 +313,7 @@ class PainterClient:
             except OSError as exc:
                 if expired.is_set():
                     raise PainterTimeout(TIMEOUT_MESSAGE) from exc
-                raise PainterUnavailable(
+                raise PainterUnreachable(
                     f"Painter not reachable on 127.0.0.1:{self.port}. Start licensed Painter "
                     "with --enable-remote-scripting."
                 ) from exc

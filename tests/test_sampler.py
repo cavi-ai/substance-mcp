@@ -13,12 +13,13 @@ from home import isolate_home
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
 from cavi_mcp_core import proc
+from designer_fake_cli import install as install_designer
 from env import SAMPLER, patched_environment
 from launcher import write_launcher
 from sampler_fake_cli import ENV, install
 
 from cavi_substance_mcp import receipts
-from cavi_substance_mcp.sampler import launch, runner
+from cavi_substance_mcp.sampler import launch, runner, server
 
 TIMEOUT = 30
 
@@ -49,6 +50,13 @@ class SamplerTests(unittest.TestCase):
 
     def create_project(self):
         return self.call("create_project", directory="projects", name="Rock")
+
+    def test_capture_writes_a_viewport_png(self):
+        self.create_project()
+        result = self.call("capture", project="projects/Rock.ssa", directory="view",
+                           asset="Rock")
+        self.assertEqual(result["path"], "view/viewport.png")
+        self.assertTrue((self.workspace / "view/viewport.png").is_file())
 
     def test_status(self):
         status = launch.status()
@@ -159,6 +167,38 @@ class SamplerTests(unittest.TestCase):
                             asset="Rock", target="generic", format="png", dry_run=False)
         self.assertTrue(generic["files"])
 
+    def test_own_preset_still_requires_target_maps(self):
+        self.create_project()
+        base = {"project": "projects/Rock.ssa", "asset": "Rock", "target": "unreal",
+                "format": "png", "dry_run": False}
+        with patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "missing"}):
+            with self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"):
+                self.call("export", directory="own-preset", wait_seconds=1,
+                          preset="Unreal Engine 5", **base)
+            self.assertFalse((self.workspace / "own-preset").exists())
+            with self.assertRaisesRegex(RuntimeError, "missing.*occlusionroughnessmetallic"):
+                self.call("export", directory="padded-preset", wait_seconds=1,
+                          preset="  Unreal Engine 5  ", **base)
+            self.assertFalse((self.workspace / "padded-preset").exists())
+            exported = self.call(
+                "export", directory="other-preset", wait_seconds=1,
+                preset="Blender Cycles/Eevee", **base,
+            )
+        self.assertEqual(
+            sorted(Path(item).name for item in exported["files"]),
+            ["Rock_basecolor.png", "Rock_normal.png", "Rock_roughness.png"],
+        )
+
+    def test_reported_export_failure_does_not_wait_for_files(self):
+        self.create_project()
+        with (
+            patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "controller-failed"}),
+            self.assertRaisesRegex(RuntimeError, "Sampler export failed"),
+        ):
+            self.call("export", project="projects/Rock.ssa", asset="Rock", directory="failed",
+                      format="sbsar", wait_seconds=1, dry_run=False)
+        self.assertFalse((self.workspace / "failed").exists())
+
     def test_export_waits_for_files_to_stop_growing(self):
         self.create_project()
         with patch.dict(os.environ, {"FAKE_SAMPLER_EXPORT": "growing"}):
@@ -265,6 +305,97 @@ class SamplerTests(unittest.TestCase):
         blended = self.call("set_blend_parameters", project="projects/Rock.ssa",
                             asset="Rock", layer="Brick", parameters={"Opacity": 0.5})
         self.assertEqual(blended["parameters"]["opacity"], 0.5)
+
+    def test_grouped_exports_and_metadata(self):
+        self.create_project()
+        self.call("insert_filter", project="projects/Rock.ssa", asset="Rock",
+                  filter="Tiling", position=0)
+        self.call("expose", project="projects/Rock.ssa", asset="Rock", layer="Tiling",
+                  exposures=[{"parameter": "tiling", "label": "Repeat",
+                              "group": "Material/Proof"}])
+        metadata = self.call("set_metadata", project="projects/Rock.ssa", asset="Rock",
+                             custom_metadata={"user": "value"})["metadata"]
+        self.assertEqual(metadata["custom_metadata"], {"user": "value"})
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            self.call("set_metadata", project="projects/Rock.ssa", asset="Rock",
+                      custom_metadata={"cavi_exposure_groups": "{}"})
+        self.call("export", project="projects/Rock.ssa", asset="Rock",
+                  directory="raw-group", format="sbs", dry_run=False)
+        import xml.etree.ElementTree as ET
+        xml = ET.parse(self.workspace / "raw-group/Rock.sbs")
+        item = xml.find("./content/graph/paraminputs/paraminput")
+        self.assertEqual(item.find("identifier").get("v"), "tiling_1")
+        self.assertEqual(item.find("group").get("v"), "Material/Proof")
+        with patch.object(launch.designer_runner, "installation") as missing:
+            missing.return_value.binary.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "requires Designer sbscooker"):
+                self.call("export", project="projects/Rock.ssa", asset="Rock",
+                          directory="missing-cooker", format="sbsar", dry_run=False)
+        self.assertFalse((self.workspace / "missing-cooker").exists())
+        silent = write_launcher(Path(self.folder.name) / "silent", "sbscooker", "pass\n")
+        with patch.object(launch.designer_runner, "installation") as broken:
+            broken.return_value.binary.return_value = silent
+            with self.assertRaisesRegex(RuntimeError, "expected SBSAR"):
+                self.call("export", project="projects/Rock.ssa", asset="Rock",
+                          directory="empty-cooker", format="sbsar", dry_run=False)
+        self.assertFalse((self.workspace / "empty-cooker").exists())
+        with patch.dict(os.environ, {"CAVI_DESIGNER_BIN_DIR": str(install_designer(
+                Path(self.folder.name)))}):
+            self.call("export", project="projects/Rock.ssa", asset="Rock",
+                      directory="cooked-group", format="sbsar", dry_run=False)
+        self.assertTrue((self.workspace / "cooked-group/Rock.sbsar").is_file())
+        self.assertFalse(list((self.workspace / "cooked-group").rglob("*.sbs")))
+
+    def test_expose_publishes_parameters(self):
+        self.create_project()
+        self.call("insert_filter", project="projects/Rock.ssa", asset="Rock",
+                  filter="Tiling", position=0)
+        self.call("import_images", project="projects/Rock.ssa", asset="Rock",
+                  images=["maps/basecolor.png"], position=0, import_option="use_as_bitmap")
+        log = self.workspace / "expose.log"
+        os.environ["FAKE_SAMPLER_EXPOSE_LOG"] = str(log)
+        project = self.workspace / "projects/Rock.ssa"
+        result = asyncio.run(server.sampler_layer(
+            action="expose", project="projects/Rock.ssa", asset="Rock", layer="Tiling",
+            exposures=[
+                {"parameter": "Tiling", "label": "Repeat", "group": "Material"},
+                {"parameter": "opacity", "label": "Amount"},
+            ],
+        ))
+        self.assertEqual(result["project"], "projects/Rock.ssa")
+        self.assertEqual(result["asset"], "Rock")
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["layer"]["name"], "Tiling")
+        self.assertEqual(result["exposures"], [
+            {"parameter": "tiling", "label": "Repeat", "group": "Material"},
+            {"parameter": "opacity", "label": "Amount", "group": ""},
+        ])
+        saved = json.loads(project.read_text())
+        layer = next(item for item in saved["assets"][0]["layers"] if item["name"] == "Tiling")
+        groups = saved["assets"][0]["custom_metadata"]["cavi_exposure_groups"]
+        self.assertEqual(json.loads(groups), {"tiling_1": "Material"})
+        calls = [
+            {"parameter": "tiling", "exposed_label": "Repeat", "exposed_group": "Material"},
+            {"parameter": "opacity", "exposed_label": "Amount", "exposed_group": ""},
+        ]
+        self.assertEqual(layer["published"], calls)
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], calls)
+        before = project.read_bytes()
+        log.unlink()
+        with self.assertRaisesRegex(ValueError, "not found"):
+            asyncio.run(server.sampler_layer(
+                action="expose", project="projects/Rock.ssa", asset="Rock", layer="Tiling",
+                exposures=[{"parameter": "Missing", "label": "Nope"}],
+            ))
+        self.assertFalse(log.exists())
+        self.assertEqual(project.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "image parameter and is not supported"):
+            asyncio.run(server.sampler_layer(
+                action="expose", project="projects/Rock.ssa", asset="Rock", layer="Image Import",
+                exposures=[{"parameter": "Input Image", "label": "Photo"}],
+            ))
+        self.assertFalse(log.exists())
+        self.assertEqual(project.read_bytes(), before)
 
     def test_layer_mutations_and_export(self):
         self.create_project()
@@ -512,6 +643,16 @@ class SamplerWorkspaceRootTests(unittest.TestCase):
         self.assertFalse(missing.exists())
 
 
+class SharedMutatingSetTests(unittest.TestCase):
+    def test_launch_and_jobs_share_the_edits_that_save(self):
+        from cavi_substance_mcp.sampler import names, operations
+
+        self.assertIs(launch.MUTATING, names.MUTATING)
+        self.assertIs(operations.MUTATING, names.MUTATING)
+        self.assertIn("delete_asset", names.MUTATING)
+        self.assertIn("MUTATING", operations.execute_job.__code__.co_names)
+
+
 class SamplerServerTests(unittest.TestCase):
     def test_tools_listed(self):
         from cavi_substance_mcp.sampler.server import mcp
@@ -520,7 +661,8 @@ class SamplerServerTests(unittest.TestCase):
         self.assertEqual(
             set(tools),
             {"sampler_status", "sampler_inspect", "sampler_project", "sampler_asset",
-             "sampler_layer", "sampler_export", "sampler_build", "sampler_pack"},
+             "sampler_layer", "sampler_export", "sampler_build", "sampler_pack",
+             "sampler_capture"},
         )
         self.assertTrue(tools["sampler_status"].annotations.read_only_hint)
         self.assertTrue(tools["sampler_inspect"].annotations.read_only_hint)

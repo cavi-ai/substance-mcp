@@ -41,6 +41,37 @@ def points(value):
     return result
 
 
+def uv_rect(width, height, pixel):
+    """The UV tile's viewport-normalized [left, top, right, bottom] in a 2D-view capture.
+
+    The tile edges are the outermost samples on the center row and column that differ
+    from the background at the capture's edge; ``pixel(x, y)`` returns (r, g, b).
+    """
+    def span(count, sample):
+        background = sample(0)
+        inside = [i for i in range(count)
+                  if max(abs(a - b) for a, b in zip(sample(i), background, strict=True)) > 24]
+        if not inside or inside[0] == 0 or inside[-1] == count - 1:
+            return None
+        return inside[0], inside[-1] + 1
+
+    across = span(width, lambda x: pixel(x, height // 2))
+    down = span(height, lambda y: pixel(width // 2, y))
+    if across is None or down is None:
+        raise RuntimeError('The 2D view does not show the whole UV tile')
+    size = across[1] - across[0], down[1] - down[0]
+    if min(size) < 64 or abs(size[0] - size[1]) > 0.01 * max(size):
+        raise RuntimeError('The 2D view does not show one square UV tile')
+    return [across[0] / width, down[0] / height, across[1] / width, down[1] / height]
+
+
+def uv_points(path, rect):
+    """Viewport-normalized stroke points for [u, v, pressure] points, v up, in ``rect``."""
+    left, top, right, bottom = rect
+    return [(left + u * (right - left), top + (1 - v) * (bottom - top), pressure)
+            for u, v, pressure in path]
+
+
 def gesture(path, send, guard):
     """One stroke, including cleanup after an uncertain partial mutation."""
     guard()
@@ -303,6 +334,13 @@ class Point(C.Structure):
     _fields_ = [('x', C.c_double), ('y', C.c_double)]
 
 
+def _window_point(left, top, width, height, window_height, flipped, point):
+    """Window position of a viewport-normalized point, unrounded, in the window's own
+    vertical orientation; ``left``/``top`` are the viewport's offset in the window."""
+    x, y = left + width*point[0], top + height*point[1]
+    return Point(x, y if flipped else window_height-y)
+
+
 class BlockDescriptor(C.Structure):
     _fields_ = [('reserved', C.c_ulong), ('size', C.c_ulong), ('signature', C.c_char_p)]
 
@@ -310,6 +348,20 @@ class BlockDescriptor(C.Structure):
 class EventBlock(C.Structure):
     _fields_ = [('isa', C.c_void_p), ('flags', C.c_int), ('reserved', C.c_int),
                 ('invoke', C.c_void_p), ('descriptor', C.POINTER(BlockDescriptor))]
+
+
+def pressed_buttons() -> int:
+    """The mouse buttons held now, as macOS reports them. Qt's own record can stay set after
+    a release it never received; a stroke's leading release clears that record."""
+    lib = C.CDLL('/usr/lib/libobjc.A.dylib')
+    lib.objc_getClass.argtypes = lib.sel_registerName.argtypes = [C.c_char_p]
+    lib.objc_getClass.restype = lib.sel_registerName.restype = C.c_void_p
+    event = lib.objc_getClass(b'NSEvent')
+    if not event:
+        raise RuntimeError('AppKit is not loaded; native brush input is unavailable')
+    send = C.CFUNCTYPE(C.c_ulong, C.c_void_p, C.c_void_p)(
+        C.cast(lib.objc_msgSend, C.c_void_p).value)
+    return send(event, lib.sel_registerName(b'pressedMouseButtons'))
 
 
 class AppKit:
@@ -321,8 +373,11 @@ class AppKit:
         self.lib.sel_registerName.restype = C.c_void_p
         self.address = C.cast(self.lib.objc_msgSend, C.c_void_p).value
         self.app = self.send(self.lib.objc_getClass(b'NSApplication'), 'sharedApplication')
+        # Qt's Cocoa platform returns the window's NSView pointer as winId.
         self.view = int(window.winId())
-        if self.view <= 2**32:
+        if sys.platform != 'darwin' or not self.view or not self.send(
+                self.view, 'isKindOfClass:', C.c_bool, (C.c_void_p,),
+                (self.lib.objc_getClass(b'NSView'),)):
             raise RuntimeError('Painter did not expose a native macOS window view')
         self.window = self.send(self.view, 'window')
         if not self.window:
@@ -452,6 +507,30 @@ def _fingerprint(window, viewer, combo, stack, layerstack, qt):
     }
 
 
+def capture_view(directory):
+    """Write viewport.png and painter.png from the current Painter window."""
+    qt = _qt()
+    core, gui, widgets, _ = qt
+    import substance_painter
+    window = substance_painter.ui.get_main_window()
+    native = AppKit(window)
+    native.activate()
+    if not native.active():
+        raise RuntimeError('Painter could not activate its native window')
+    viewer = _widgets(qt, 'TextureViewer')
+    pixmap = window.screen().grabWindow(window.winId())
+    if pixmap.isNull() or not pixmap.save(str(directory / 'painter.png')):
+        raise RuntimeError('Painter native window capture failed')
+    offset = viewer.mapTo(window, core.QPoint(0, 0))
+    dpr = pixmap.devicePixelRatioF()
+    crop = pixmap.copy(int(offset.x()*dpr), int(offset.y()*dpr),
+                       int(viewer.width()*dpr), int(viewer.height()*dpr))
+    if not crop.save(str(directory / 'viewport.png')):
+        raise RuntimeError('Painter viewport capture failed')
+    return {'preview': str(directory / 'viewport.png'),
+            'window_preview': str(directory / 'painter.png')}
+
+
 def run(params, directory, module, layerstack, textureset, project, ui, require_lease):
     action = params.get('action')
     if action not in {'prepare', 'stroke', 'settings'}:
@@ -460,7 +539,7 @@ def run(params, directory, module, layerstack, textureset, project, ui, require_
     qt = _qt()
     core, gui, widgets, _ = qt
     app = widgets.QApplication
-    if app.activeModalWidget() is not None or app.mouseButtons() != core.Qt.NoButton:
+    if app.activeModalWidget() is not None or pressed_buttons():
         raise RuntimeError('Close the modal dialog or release mouse buttons before brush input')
     window = ui.get_main_window()
     native = AppKit(window)
@@ -531,22 +610,36 @@ def run(params, directory, module, layerstack, textureset, project, ui, require_
                            int(viewer.width()*dpr), int(viewer.height()*dpr))
         if not crop.save(str(directory / 'viewport.png')):
             raise RuntimeError('Painter viewport capture failed')
+        texture = stack.material()
+        resolution = texture.get_resolution()
+        uv, uv_error = None, 'UV strokes need a square texture set without UDIM tiles'
+        if not texture.has_uv_tiles() and resolution.width == resolution.height:
+            image = crop.toImage()
+            try:
+                uv = uv_rect(image.width(), image.height(),
+                             lambda x, y: image.pixelColor(x, y).getRgb()[:3])
+            except RuntimeError as exc:
+                uv_error = f'{exc}; frame it and prepare again'
         token = secrets.token_urlsafe(24)
         state['context'] = {
             'token': token, 'expires': time.monotonic() + 60, 'snapshot': snapshot,
             'project': str(project.get_uuid()), 'file': project.file_path(),
             'texture_set': params['texture_set'], 'uid': params['uid'],
             'lease_id': params.get('lease_id'), 'input_serial': state['input_serial'],
-            'mode': mode, 'target': target,
+            'mode': mode, 'target': target, 'uv': uv, 'uv_error': uv_error,
         }
         return {'prepared': True, 'context_token': token, 'expires_in': 60,
                 'texture_set': params['texture_set'], 'uid': params['uid'],
-                'viewport': snapshot, 'preview': str(directory / 'viewport.png'),
+                'viewport': {**snapshot, 'uv': uv}, 'preview': str(directory / 'viewport.png'),
                 'window_preview': str(directory / 'painter.png'),
                 'brush_settings': brush_settings, 'mode': mode, 'target': target,
                 'preset': preset, 'channels': channels}
 
     context = take_context(state, params)
+    if params.get('uv'):
+        if context['uv'] is None:
+            raise RuntimeError(context['uv_error'])
+        path = uv_points(path, context['uv'])
     stack = textureset.Stack.from_name(context['texture_set'])
     viewer, combo = _widgets(qt, 'TextureViewer'), _channel_combo(qt)
 
@@ -559,10 +652,9 @@ def run(params, directory, module, layerstack, textureset, project, ui, require_
             raise RuntimeError('Painter project, target, viewport or focus changed; prepare again')
 
     def send(kind, point):
-        position = viewer.mapTo(window, core.QPoint(int(viewer.width()*point[0]),
-                                                   int(viewer.height()*point[1])))
-        local = Point(position.x(), position.y() if native.flipped
-                      else window.height()-position.y())
+        offset = viewer.mapTo(window, core.QPoint(0, 0))
+        local = _window_point(offset.x(), offset.y(), viewer.width(), viewer.height(),
+                              window.height(), native.flipped, point)
         native_position = native.send(native.view, 'convertPoint:toView:', Point,
                                       (Point, C.c_void_p), (local, None))
         native.event(kind, native_position, point[2])

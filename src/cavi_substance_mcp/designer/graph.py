@@ -2,30 +2,22 @@
 
 import hashlib
 import json
-import os
-import sys
+import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
+import anyio.to_thread
 from cavi_mcp_core import apps, proc
 
 from .. import receipts
-from ..core import workspace
-from . import runner
+from ..core import host_script, workspace
+from ..core.lock import FileLock
+from . import bridge, runner
 from .graph_models import GraphRecipe
 
-DRIVER = '''import json,sys
-from pathlib import Path
-sys.path.insert(0, {package_root!r})
-from cavi_substance_mcp.designer.graph_native import run
-request=Path({request!r})
-response=Path({response!r})
-try:
-    result={{"ok":True,"result":run(json.loads(request.read_text(encoding="utf-8")))}}
-except BaseException as exc:
-    result={{"ok":False,"error":type(exc).__name__+": "+str(exc)}}
-response.write_text(json.dumps(result,allow_nan=False),encoding="utf-8")
-'''
+IN_APP = "cavi_substance_mcp.designer.graph_native"
+LOCK_NAME = ".cavi-designer-authoring.lock"
 
 
 def executable():
@@ -38,35 +30,19 @@ def executable():
     raise RuntimeError('Designer native application not found beside its CLIs')
 
 
-class AppLock:
+class AppLock(FileLock):
     """Fail before launch if another cooperating Designer authoring request owns the app."""
 
     def __init__(self, root):
-        self.path, self.fd = root / '.cavi-designer-authoring.lock', None
+        super().__init__(Path(root) / LOCK_NAME)
 
     def __enter__(self):
-        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            if sys.platform == 'win32':
-                import msvcrt
-                if os.fstat(self.fd).st_size == 0:
-                    os.write(self.fd, b'\0')
-                os.lseek(self.fd, 0, os.SEEK_SET)
-                msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(self.fd)
-            self.fd = None
-            raise RuntimeError('Another Designer authoring request is active; '
-                               'nothing launched') from exc
+        if not self.try_lock():
+            raise RuntimeError('Another Designer authoring request is active; nothing launched')
         return self
 
     def __exit__(self, *_):
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        self.release()
 
 
 def recipe_data(recipe):
@@ -103,6 +79,141 @@ def libraries(operations, root):
     return result
 
 
+# Node definition IDs and schemas per (Designer executable, version); filled on first use.
+CATALOG = {}
+
+
+def query_source(action, path, root):
+    if not path:
+        return None
+    if action in ('inspect', 'catalog'):
+        return package_source(path, root)
+    return workspace.input_file(root, path, {'.sbs'})
+
+
+def catalog_store(key):
+    digest = hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f'cavi-designer-catalog-{digest}.json'
+
+
+def load_catalog(key):
+    path = catalog_store(key)
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    definitions = data.get('definitions')
+    if not isinstance(definitions, list) or not all(isinstance(item, str) for item in definitions):
+        return None
+    return {'definitions': definitions, 'schemas': {}}
+
+
+def save_catalog(key, definitions):
+    """Publish the optional disk cache without exposing a partial write to readers."""
+    path = catalog_store(key)
+    with suppress(OSError), tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        staged.write_text(json.dumps({'definitions': definitions}))
+        staged.replace(path)
+
+
+async def _native(app, folder, request, timeout_seconds):
+    """Run one request in a fresh Designer whose files live in ``folder``; its result."""
+    request_path = folder / '.graph-request.json'
+    response = folder / '.graph-response.json'
+    script = folder / '.graph-driver.py'
+    host_script.prepare(script, request_path, response, IN_APP, request)
+    result = await proc.run([app, '--startup-script', script, '--quit'], timeout_seconds)
+    if result.returncode != 0:
+        raise RuntimeError(runner.failure(result, 'Designer graph authoring'))
+    if not response.is_file():
+        raise RuntimeError('Designer did not produce a complete graph response')
+    reply = host_script.envelope(response, 'Designer')
+    if not reply['ok']:
+        host_script.raise_error(str(reply.get('error')))
+    for private in (request_path, response, script):
+        private.unlink()
+    return reply.get('result')
+
+
+def _refuse_running():
+    raise RuntimeError(
+        'Designer is running or its state is unknown; nothing launched. '
+        'Install the live plugin with `cavi-substance-designer-mcp plugin install` '
+        'and restart Designer, or save and close that instance before batch authoring.')
+
+
+async def _dispatch(app, folder, request, timeout_seconds):
+    running = apps.running(app)
+    if running is False:
+        return await _native(app, folder, request, timeout_seconds)
+    if await anyio.to_thread.run_sync(bridge.available):
+        if request['action'] not in ('create', 'edit'):
+            return await anyio.to_thread.run_sync(bridge.call, request, timeout_seconds)
+        output = Path(request['output'])
+        with tempfile.TemporaryDirectory(prefix='.cavi-designer-result-', dir=folder.parent) as tmp:
+            staged = Path(tmp) / output.name
+            result = await anyio.to_thread.run_sync(
+                bridge.call, {**request, 'output': str(staged)}, timeout_seconds)
+            if not staged.is_file() or staged.stat().st_size == 0:
+                raise RuntimeError('Designer did not save the authored SBS package')
+            staged.replace(output)
+            return result
+    _refuse_running()
+
+
+def _request(action, source=None, output=None, query='', offset=0, limit=100):
+    return {'action': action, 'recipe': recipe_data(GraphRecipe()),
+            'path': str(source) if source else None, 'output': output, 'libraries': {},
+            'query': query, 'offset': offset, 'limit': limit}
+
+
+async def query(action, path=None, query='', offset=0, limit=100, timeout_seconds=300):
+    """Inspect a package or search node definitions; writes nothing but the app lock.
+
+    The catalog without a package is read once per Designer version and searched here."""
+    if action not in ('inspect', 'catalog'):
+        raise ValueError('Unknown graph query')
+    if action == 'inspect' and path is None:
+        raise ValueError('inspect needs path')
+    root = workspace.root(create=True)
+    source = query_source(action, path, root)
+    app = executable()
+
+    async def run(request):
+        with AppLock(root), tempfile.TemporaryDirectory(prefix='cavi-designer-') as temp:
+            return await _dispatch(app, Path(temp), request, timeout_seconds)
+
+    if source is not None:
+        digest = receipts.sha256_file(source)
+        value = await run(_request(action, source, None, query, offset, limit))
+        if receipts.sha256_file(source) != digest:
+            raise RuntimeError('Source package changed during the query; query again')
+        return {**value, 'action': action}
+    key = (str(app), await runner.version(runner.installation().require('sbsrender')), str(root))
+    if key not in CATALOG:
+        cached = load_catalog(key)
+        if cached is None:
+            value = await run(_request('catalog', limit=10**9))
+            cached = {'definitions': value['definitions'], 'schemas': {}}
+            save_catalog(key, cached['definitions'])
+        CATALOG[key] = cached
+    known = CATALOG[key]
+    found = [item for item in known['definitions'] if query.lower() in item.lower()]
+    result = {'action': action, 'definitions': found[offset:offset + limit],
+              'total': len(found), 'offset': offset}
+    if query in known['definitions']:
+        if query not in known['schemas']:
+            value = await run(_request('catalog', query=query, limit=1))
+            known['schemas'][query] = value.get('node_schema')
+        result['node_schema'] = known['schemas'][query]
+    return result
+
+
 async def invoke(action, directory, path=None, recipe=None, query='', offset=0, limit=100,
                  timeout_seconds=300):
     root = workspace.root(create=True)
@@ -114,58 +225,35 @@ async def invoke(action, directory, path=None, recipe=None, query='', offset=0, 
         raise ValueError('create does not accept a source path')
     recipe = GraphRecipe.model_validate(recipe or {})
     data = recipe_data(recipe)
-    source = (package_source(path, root) if action == 'catalog' and path else
-              workspace.input_file(root, path, {'.sbs'}) if path else None)
-    source_hash = hashlib.sha256(source.read_bytes()).hexdigest() if source else None
+    source = query_source(action, path, root)
+    source_hash = receipts.sha256_file(source) if source else None
     dependencies = libraries(data['operations'], root)
     app = executable()
     started = time.monotonic()
-    with AppLock(root):
-        running = apps.running(app)
-        if running is not False:
-            raise RuntimeError('Designer is running or its state is unknown; nothing launched. '
-                               'Save and close that instance before batch authoring.')
-        with workspace.new_output_directory(root, directory) as folder:
-            output = folder / 'material.sbs'
-            request = folder / '.graph-request.json'
-            response = folder / '.graph-response.json'
-            script = folder / '.graph-driver.py'
-            request.write_text(json.dumps({
-                'action': action, 'recipe': data, 'path': str(source) if source else None,
-                'output': str(output), 'libraries': dependencies, 'query': query,
-                'offset': offset, 'limit': limit,
-            }, allow_nan=False), encoding='utf-8')
-            script.write_text(DRIVER.format(package_root=str(Path(__file__).parents[2]),
-                                            request=str(request), response=str(response)),
-                              encoding='utf-8')
-            result = await proc.run([app, '--startup-script', script, '--quit'], timeout_seconds)
-            if result.returncode != 0:
-                raise RuntimeError(runner.failure(result, 'Designer graph authoring'))
-            if not response.is_file() or response.stat().st_size > 8 * 1024**2:
-                raise RuntimeError('Designer did not produce a complete graph response')
-            reply = json.loads(response.read_text(encoding='utf-8'))
-            if not reply.get('ok'):
-                raise RuntimeError('Designer graph authoring failed: ' + str(reply.get('error')))
-            if source and hashlib.sha256(source.read_bytes()).hexdigest() != source_hash:
-                raise RuntimeError('Source package changed during authoring; inspect the source')
-            value = reply['result']
-            report = folder / 'graph.json'
-            report.write_text(json.dumps(value, allow_nan=False, indent=2), encoding='utf-8')
-            files = [report]
-            if action in ('create', 'edit'):
-                if not output.is_file() or output.stat().st_size == 0:
-                    raise RuntimeError('Designer did not save the authored SBS package')
-                files.append(output)
-            all_sources = {**dependencies, **({path: str(source)} if source else {})}
-            manifest = receipts.write_manifest(
-                folder, 'designer', 'graph_' + action, root,
-                inputs=[Path(p) for p in all_sources.values() if Path(p).is_relative_to(root)],
-                external=[receipts.app_resource(name, Path(p))
-                          for name, p in all_sources.items() if not Path(p).is_relative_to(root)],
-                outputs=files, parameters={'recipe': data}, seconds=time.monotonic()-started)
-            for private in (request, response, script):
-                private.unlink()
-            return {**value, 'action': action, 'directory': workspace.rel(root, folder),
-                    'package': workspace.rel(root, output) if output in files else None,
-                    'manifest': workspace.rel(root, manifest),
-                    'report': workspace.rel(root, report)}
+    with AppLock(root), workspace.new_output_directory(root, directory) as folder:
+        output = folder / 'material.sbs'
+        value = await _dispatch(app, folder, {
+            'action': action, 'recipe': data, 'path': str(source) if source else None,
+            'output': str(output), 'libraries': dependencies, 'query': query,
+            'offset': offset, 'limit': limit,
+        }, timeout_seconds)
+        if source and receipts.sha256_file(source) != source_hash:
+            raise RuntimeError('Source package changed during authoring; inspect the source')
+        report = folder / 'graph.json'
+        report.write_text(json.dumps(value, allow_nan=False, indent=2), encoding='utf-8')
+        files = [report]
+        if action in ('create', 'edit'):
+            if not output.is_file() or output.stat().st_size == 0:
+                raise RuntimeError('Designer did not save the authored SBS package')
+            files.append(output)
+        all_sources = {**dependencies, **({path: str(source)} if source else {})}
+        manifest = receipts.write_manifest(
+            folder, 'designer', 'graph_' + action, root,
+            inputs=[Path(p) for p in all_sources.values() if Path(p).is_relative_to(root)],
+            external=[receipts.app_resource(name, Path(p))
+                      for name, p in all_sources.items() if not Path(p).is_relative_to(root)],
+            outputs=files, parameters={'recipe': data}, seconds=time.monotonic()-started)
+        return {**value, 'action': action, 'directory': workspace.rel(root, folder),
+                'package': workspace.rel(root, output) if output in files else None,
+                'manifest': workspace.rel(root, manifest),
+                'report': workspace.rel(root, report)}

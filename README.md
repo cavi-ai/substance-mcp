@@ -1,51 +1,38 @@
 # Cavi Substance MCP
 
-MCP servers for Adobe Substance 3D Painter, Adobe Substance 3D Designer and Adobe
-Substance 3D Sampler. Each application has its own stdio server.
+## Give imagination a surface.
 
-## Try one material revision
+![A dragon in a velvet jacket inspects its cuff while holding a tiny teacup](https://cavi-ai.xyz/docs-assets/substance-mcp/73cb9f873ea46b4e7595645c489e0796082f998c/media/substance-mcp-hero.png)
 
-Change a utility case's painted roughness from 0.18 to 0.68, inspect the exported
-PNG16 maps, and reopen the saved project copy. The example includes the original
-mesh, maps and steps to recreate an editable Painter project locally.
+[![PyPI weekly downloads](https://img.shields.io/pypi/dw/cavi-substance-mcp?label=PyPI%20downloads%2Fweek)](https://pypi.org/project/cavi-substance-mcp/)
 
-<table>
-  <tr>
-    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-018-x.png" alt="Green utility case with painted roughness 0.18, rendered in Blender using Painter exports" width="100%"></td>
-    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-068-x.png" alt="The same utility case with painted roughness 0.68 under the same Blender lighting" width="100%"></td>
-  </tr>
-  <tr><td align="center">Painted roughness 0.18</td><td align="center">Painted roughness 0.68</td></tr>
-</table>
+Work with an assistant across Adobe Substance 3D Painter, Designer and Sampler. Cavi Substance MCP connects your MCP client to each application through its own local server, with a shared asset workspace for moving work between them.
 
-Blender views of actual Painter exports. Camera, lighting and framing are unchanged;
-only the painted roughness map changes. These are material renders, not Painter UI.
+Ask for the result you want:
 
-[Recreate the uniform-fill revision and inspect the scalar results](examples/painter/uniform-fill-revision/README.md).
+- “Make a working copy of this Painter project, adjust the finish and export its texture maps.”
+- “Create an editable Designer material graph, then cook and render it.”
+- “Open a copy of this Sampler project, adjust its layers and export maps for my target.”
+
+Keep working in the native projects and inspect the results at each step. The applications support different operations; see the application support and tool documentation below for their boundaries.
 
 ## Application support
 
 The Painter server supports project operations (UDIM, templates, mesh reload),
-layer-tree inspection, paint, fill, group, mask, generator, smart-material,
+layer-tree inspection, paint, fill with UV, triplanar and planar projection,
+group, mask, generator, smart-material,
 smart-mask and `.sbsar` layers, mesh-map baking, shelf search and channel-packed
 texture export. Native macOS brush input adds real 2D strokes with viewport
 previews and pressure; see [Painter tools](docs/substance-mcp/source/pages/painter/tools.md#native-brush-painting).
 
 The Designer server authors editable node graphs through the native SDK and drives
 Designer’s headless CLIs for cooking, rendering, baking and packing. The Sampler server launches Sampler for one script per call or one batch job.
-The [overview](docs/substance-mcp/source/pages/introduction/overview.md) lists what has been
-checked natively and what has been tested only against a simulator.
+See the [overview](docs/substance-mcp/source/pages/introduction/overview.md) for the application workflows and setup.
 
 ## Install
 
-Requires [uv](https://docs.astral.sh/uv/) and a separately installed and
-licensed Adobe application. The MCP does not supply an Adobe license or authenticate
-accounts.
-
-The [published 0.12.0 package](https://pypi.org/project/cavi-substance-mcp/0.12.0/)
-requires Python 3.11+. The current source checkout requires Python 3.15+;
-use [CONTRIBUTING.md](https://github.com/cavi-ai/substance-mcp/blob/main/CONTRIBUTING.md)
-for that development environment. These source docs can describe behavior newer
-than the installed release.
+Requires Python 3.15+, [uv](https://docs.astral.sh/uv/), and a separately installed and
+licensed Adobe application.
 
 Install the three servers as commands on your `PATH`: `cavi-substance-mcp` (Painter),
 `cavi-substance-designer-mcp` and `cavi-substance-sampler-mcp`. The same install provides
@@ -84,16 +71,27 @@ cavi-substance-mcp runtime start
 cavi-substance-mcp runtime status
 ```
 
-Automatic launch currently supports macOS. It finds the standard Adobe installation,
-or the app bundle selected by `CAVI_PAINTER_APP`, and supplies `--enable-remote-scripting`.
-A connected session is reused. An open app without a reachable scripting connection
-is left untouched; save and quit that app before launching it again. The launcher does
-not install software, sign in, accept terms, or dismiss license prompts.
+Automatic launch supports macOS and requests a hidden, background start. If Painter is already open without a reachable scripting connection, save and quit it before launching again.
 
-`start` reports that launch was requested; it does not claim Painter is ready. Require
-`connected=true` from `status` or the actual `painter_status` MCP tool before project work.
+Ask your assistant to confirm that Painter is connected and wait until the project is ready before editing.
 
-Call `painter_status` first. After `open`/`create`/`reload_mesh`, call `project` with `action="wait_ready"` before editing.
+## See a material revision
+
+Change a utility case's painted roughness from 0.18 to 0.68, inspect the exported
+PNG16 maps, and reopen the saved project copy. The example includes the original
+mesh, maps and steps to recreate an editable Painter project locally.
+
+<table>
+  <tr>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-018-x.png" alt="Green utility case with painted roughness 0.18, rendered in Blender using Painter exports" width="100%"></td>
+    <td width="50%"><img src="examples/painter/uniform-fill-revision/utility-case-roughness-068-x.png" alt="The same utility case with painted roughness 0.68 under the same Blender lighting" width="100%"></td>
+  </tr>
+  <tr><td align="center">Painted roughness 0.18</td><td align="center">Painted roughness 0.68</td></tr>
+</table>
+
+These Blender renders use actual Painter exports with the same camera, lighting and framing.
+
+[Recreate the uniform-fill revision and inspect the scalar results](examples/painter/uniform-fill-revision/README.md).
 
 ## Documentation
 
@@ -136,13 +134,3 @@ not include or redistribute Adobe software, templates, presets or Substance file
 your own licensed applications. Other product names (for example Unreal Engine, Unity and
 Blender) belong to their respective owners.
 
-## Response contracts and recovery
-
-The catalog declares fields for key status, ownership and export results. Existing
-additional details remain available. Discovery omits redundant schema titles while
-retaining validation constraints and field names.
-
-Anticipated MCP failures retain readable text and include code, operation, outcome,
-retry_safe and next_action. Unknown outcomes require application and output
-inspection; these hints never automatically retry a mutation. Unexpected defects
-remain opaque to callers.
