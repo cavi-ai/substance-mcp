@@ -22,7 +22,6 @@ jobs:
   merged-pr:
     name: merged-pr
     # A main push whose exact tree passed this workflow on its merged pull request skips the suite steps.
-    # The suite jobs still run and pass, so pin-consumers keeps its needs.
     # A dispatched pin also needs a base-to-head guard check before the suite.
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -233,13 +232,3 @@ jobs:
         if: needs.merged-pr.outputs.tested != 'true'
       - if: needs.merged-pr.outputs.tested != 'true'
         run: uv run --locked python scripts/package_smoke.py
-
-  pin-consumers:
-    # A green main moves the server pins in game-art-pipeline, checks it and merges the pin.
-    needs: [lint, unit, evals, package]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: cavi-ai/mcp-core/.github/workflows/pin-consumers.yml@main
-    with:
-      consumers: '["game-art-pipeline"]'
-    secrets:
-      token: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
