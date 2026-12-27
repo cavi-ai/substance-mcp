@@ -6,6 +6,11 @@ on:
   pull_request:
   merge_group:
   workflow_dispatch:
+    inputs:
+      pin_pr:
+        description: Pull request number for a generated cavi-mcp-core pin
+        type: number
+        required: false
 
 permissions: {}
 
@@ -18,6 +23,7 @@ jobs:
     name: merged-pr
     # A main push whose exact tree passed this workflow on its merged pull request skips the suite steps.
     # The suite jobs still run and pass, so pin-consumers keeps its needs.
+    # A dispatched pin also needs a base-to-head guard check before the suite.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -27,6 +33,27 @@ jobs:
     outputs:
       tested: ${{ steps.pr.outputs.tested }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/bot/pin-core-')
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the generated pin against its pull request
+        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/bot/pin-core-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN_PR: ${{ inputs.pin_pr }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/${PIN_PR:?A pin pull request is required}")
+          base=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" \
+            --arg head "$GITHUB_SHA" --arg base_branch "$BASE_BRANCH" '
+              select(.state == "open" and .user.login == "github-actions[bot]"
+                and .head.repo.full_name == $repo and .head.ref == $branch
+                and .head.sha == $head and .base.ref == $base_branch) | .base.sha
+            ' <<< "$pr")
+          git show "$base:scripts/pin_guard.py" > "$RUNNER_TEMP/pin_guard.py"
+          python3 "$RUNNER_TEMP/pin_guard.py" "$base" "$GITHUB_SHA"
       - id: pr
         if: github.event_name == 'push'
         env:
