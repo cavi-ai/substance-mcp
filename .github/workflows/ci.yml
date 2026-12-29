@@ -43,14 +43,29 @@ jobs:
           workflow=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&head_sha=$head" --jq "[.workflow_runs[] | select(.path == \"${workflow%@*}\")] | length" || echo 0)
           if [ "$passed" -gt 0 ]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
-      - id: docs
+      - id: changes
         if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: docs
+        if: steps.changes.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' || true)
-          if [ -n "$files" ] && ! grep -qvE '^docs/|\.md$' <<< "$files"; then echo "only=true" >> "$GITHUB_OUTPUT"; fi
+          base=$(git merge-base "$BASE" "$HEAD") || exit 0
+          files=$(git diff --name-only --no-renames "$base" "$HEAD") || exit 0
+          [ -n "$files" ] || exit 0
+          git diff --quiet --no-renames "$base" "$HEAD" -- \
+            ':(exclude,glob)docs/**' ':(exclude,glob)**/*.md' || exit 0
+          if [ "$(git cat-file -t "$HEAD:README.md" 2>/dev/null)" != blob ]; then
+            echo "::error file=README.md::README.md is required for package metadata."
+            exit 1
+          fi
+          echo "only=true" >> "$GITHUB_OUTPUT"
 
   pin-guard:
     name: pin-guard
