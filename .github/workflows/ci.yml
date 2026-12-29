@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  # Pull requests always start, so the required pin-guard check reports.
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -16,7 +20,8 @@ concurrency:
 jobs:
   merged-pr:
     name: merged-pr
-    # A main push whose exact tree passed this workflow on its merged pull request skips the suite steps.
+    # A main push whose exact tree passed this workflow on its merged pull request skips the suite steps,
+    # as does a pull request that changes only docs/ or Markdown files.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -24,7 +29,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      tested: ${{ steps.pr.outputs.tested }}
+      skip: ${{ steps.pr.outputs.tested || steps.docs.outputs.only }}
     steps:
       - id: pr
         if: github.event_name == 'push'
@@ -38,6 +43,14 @@ jobs:
           workflow=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&head_sha=$head" --jq "[.workflow_runs[] | select(.path == \"${workflow%@*}\")] | length" || echo 0)
           if [ "$passed" -gt 0 ]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
+      - id: docs
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' || true)
+          if [ -n "$files" ] && ! grep -qvE '^docs/|\.md$' <<< "$files"; then echo "only=true" >> "$GITHUB_OUTPUT"; fi
 
   pin-guard:
     name: pin-guard
@@ -73,22 +86,22 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # tags give the version and the documented release
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           python-version: "3.15"
       - uses: ./.github/actions/pillow-build-deps
-        if: needs.merged-pr.outputs.tested != 'true'
-      - if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv sync --locked --dev
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv run --locked ruff check .
       - name: Build and verify the documentation
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         run: |
           uv run --locked python -m scripts.docs.build
           uv run --locked python -m scripts.docs.verify
@@ -102,19 +115,19 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # tags give the version and the documented release
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           python-version: "3.15"
       - uses: ./.github/actions/pillow-build-deps
-        if: needs.merged-pr.outputs.tested != 'true'
-      - if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv sync --locked --dev
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv run --locked python -m unittest discover -s tests
 
   evals:
@@ -126,24 +139,24 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # tags give the version and the documented release
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           python-version: "3.15"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           node-version: "22"
       - uses: ./.github/actions/pillow-build-deps
-        if: needs.merged-pr.outputs.tested != 'true'
-      - if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv sync --locked --dev
       - name: Build MCP Eval from main
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         run: |
           cargo install --locked --git https://github.com/cavi-ai/mcp-eval --branch main \
             --root "$RUNNER_TEMP/mcp-eval" mcpeval
@@ -161,20 +174,20 @@ jobs:
           PYTHON
           mkdir -p .tmp/evals/evaluator
           cp "$RUNNER_TEMP/mcp-eval/.crates2.json" .tmp/evals/evaluator/cargo-install.json
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:protocol
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:core
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:designer-protocol
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:designer-core
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:sampler-protocol
-      - if: needs.merged-pr.outputs.tested != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: npm run eval:sampler-core
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && needs.merged-pr.outputs.tested != 'true'
+        if: always() && needs.merged-pr.outputs.skip != 'true'
         with:
           name: mcp-eval-reports
           path: |
@@ -193,15 +206,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # tags give the version and the documented release
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
         with:
           python-version: "3.15"
       - uses: ./.github/actions/pillow-build-deps
-        if: needs.merged-pr.outputs.tested != 'true'
-      - if: needs.merged-pr.outputs.tested != 'true'
+        if: needs.merged-pr.outputs.skip != 'true'
+      - if: needs.merged-pr.outputs.skip != 'true'
         run: uv run --locked python scripts/package_smoke.py
